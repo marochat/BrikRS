@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react'
-import { parseMap, type MapProps } from '../gmaps'
+import { coreStatusText, useCore } from '../coreWasm'
+import type { MapProps } from '../gmaps'
 import GoogleMapEmbed from './GoogleMapEmbed'
 import Modal from './Modal'
 
 /** Google マップの URL か埋め込みコードを入力するダイアログ。読み取れたら下に地図を出し、onDone に渡す */
 export default function GoogleMapDialog({ onDone, onClose }: { onDone: (map: MapProps) => void; onClose: () => void }) {
   const [input, setInput] = useState('')
-  const map = parseMap(input)
+  // 読み取りはサーバーと同じ判定（wasm の brikrs-core）
+  const { core, failed } = useCore()
+  const map = core?.embedFromInput('googleMap', input) ?? null
   const short = /^\s*(https?:\/\/)?(maps\.app\.goo\.gl|goo\.gl)\//i.test(input)
 
   const submit = (e: FormEvent) => {
@@ -35,6 +38,8 @@ export default function GoogleMapDialog({ onDone, onClose }: { onDone: (map: Map
             <div className="gmap-dialog-preview">
               <GoogleMapEmbed map={map} />
             </div>
+          ) : !core ? (
+            <p className={failed ? 'error m-0' : 'muted small m-0'}>{coreStatusText(failed)}</p>
           ) : (
             <p className={input.trim() ? 'error m-0' : 'muted small m-0'}>
               {short

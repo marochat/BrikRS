@@ -138,6 +138,82 @@ pub fn parse(raw: &str) -> Option<MapProps> {
     Some(m)
 }
 
+/// 編集画面のダイアログに入力されたもの：地図の URL か、埋め込みコード（`<iframe src="…">`）
+pub fn from_input(raw: &str) -> Option<MapProps> {
+    match iframe_src(raw) {
+        Some(src) => parse(&src),
+        None => parse(raw),
+    }
+}
+
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// 埋め込みコードの iframe の src（`&amp;` は `&` に戻す）。iframe が無ければ None。
+/// フロントで使っていた正規表現 `<iframe\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1`（大文字小文字を区別しない）と同じ：
+/// タグの最初の `>` までにある src のうち、最後のもの
+fn iframe_src(input: &str) -> Option<String> {
+    // ASCII だけを小文字にするので、バイトの位置は input と同じ
+    let lower = input.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(p) = lower[from..].find("<iframe") {
+        let after = from + p + "<iframe".len();
+        from = after;
+        if lower[after..].starts_with(is_word) {
+            continue;
+        }
+        let tag_end = lower[after..].find('>').map_or(lower.len(), |i| after + i);
+        let mut cands: Vec<usize> = lower[after..tag_end].match_indices("src").map(|(i, _)| after + i).collect();
+        cands.retain(|&at| !lower[..at].ends_with(is_word));
+        for &at in cands.iter().rev() {
+            let Some(rest) = input[at + 3..].trim_start().strip_prefix('=') else { continue };
+            let rest = rest.trim_start();
+            let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+            if let Some(end) = rest[1..].find(q) {
+                return Some(rest[1..1 + end].replace("&amp;", "&"));
+            }
+        }
+    }
+    None
+}
+
+/// `encodeURIComponent` と同じ（英数字と `-_.!~*'()` 以外を %XX に）
+fn enc_component(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// iframe の URL（CSP の frame-src で www.google.com を許している）。フロントの gmaps.ts の embedUrl と同じ。
+/// 表示できる値が無ければ None
+pub fn frame_url(m: &MapProps) -> Option<String> {
+    if is_pb(&m.pb) {
+        return Some(format!("https://www.google.com/maps/embed?pb={}", m.pb));
+    }
+    if is_mid(&m.mid) {
+        return Some(format!("https://www.google.com/maps/d/embed?mid={}", m.mid));
+    }
+    if !is_q(&m.q) {
+        return None;
+    }
+    let mut s = format!("https://www.google.com/maps?q={}", enc_component(&m.q));
+    if is_ll(&m.ll) {
+        s.push_str(&format!("&ll={}", m.ll));
+    }
+    if is_zoom(&m.zoom) {
+        s.push_str(&format!("&z={}", m.zoom));
+    }
+    s.push_str("&output=embed");
+    Some(s)
+}
+
 fn enc(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }

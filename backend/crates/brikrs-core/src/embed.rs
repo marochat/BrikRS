@@ -5,7 +5,11 @@
 //! sanitize・plaintext・markdown とサーバーの CSP は、この表を引くだけにする。
 //!
 //! 新しい埋め込みを足すときは、ここに1項目を足し（下の `EMBEDS`）、フロントにブロックの定義を足す。
-//! URL の受け付けの例は `URL_CASES` に足す（テストで確かめる）。
+//! URL の受け付けの例は `testdata/urls.json` に足す（Rust と、フロントの vitest の両方で確かめる）。
+//!
+//! 編集画面のダイアログの判定（`from_input`）は wasm（brikrs-core-wasm）からも呼ぶ。
+//! iframe の URL（`frame_url`）は閲覧画面ではフロントの TS で組み立てる（閲覧者に wasm を配らないため）。
+//! ここの実装は、TS と同じ答えになることと、CSP の frame-src に入っていることを、テストで確かめる。
 //!
 //! Gist と Web ブックマークの中身の取得（サーバーから相手のサイトへ取りに行く）は backend に残す。
 //! ここでは保存された値の扱いだけを持つ。
@@ -27,6 +31,11 @@ pub struct Embed {
     pub frame_src: &'static [&'static str],
     /// URL だけの段落から作る（Markdown の取り込み）。作れれば props を返す
     pub from_url: Option<fn(&str) -> Option<Value>>,
+    /// 編集画面のダイアログに入力されたもの（URL のほか、ID そのもの・埋め込みコードなど）から作る。
+    /// 作れれば props を返す（ダイアログで選ぶので、ほかの埋め込みの形かどうかは見ない）
+    pub from_input: Option<fn(&str) -> Option<Value>>,
+    /// iframe の URL（閲覧画面ではフロントの TS が同じものを組み立てる）。frame_src のオリジンでなければならない
+    pub frame_url: Option<fn(&Value) -> Option<String>>,
     /// Markdown への書き出し（props、ブロックの中身の Markdown、字下げ、出力先）
     pub to_markdown: fn(&Value, &str, &str, &mut String),
     /// 検索用テキストに入れる（props にしかない文字を拾う。1つの値ごとに改行で区切る）
@@ -40,6 +49,8 @@ pub const EMBEDS: &[Embed] = &[
         props: &[("videoId", youtube::is_video_id)],
         frame_src: &["https://www.youtube-nocookie.com"],
         from_url: Some(|url| youtube::video_id(url).map(|id| json!({ "videoId": id }))),
+        from_input: Some(|input| youtube::from_input(input).map(|id| json!({ "videoId": id }))),
+        frame_url: Some(|props| youtube::frame_url(props["videoId"].as_str()?)),
         to_markdown: |props, _, indent, out| {
             if let Some(id) = props["videoId"].as_str().filter(|s| !s.is_empty()) {
                 out.push_str(&format!("{indent}[YouTube](https://www.youtube.com/watch?v={id})\n"));
@@ -57,20 +68,11 @@ pub const EMBEDS: &[Embed] = &[
             ("mapsZoom", gmaps::is_zoom),
         ],
         frame_src: &["https://www.google.com"],
-        from_url: Some(|url| {
-            let m = gmaps::parse(url)?;
-            Some(json!({ "mapsPb": m.pb, "mapsMid": m.mid, "mapsQ": m.q, "mapsLl": m.ll, "mapsZoom": m.zoom }))
-        }),
+        from_url: Some(|url| gmaps::parse(url).map(|m| map_json(&m))),
+        from_input: Some(|input| gmaps::from_input(input).map(|m| map_json(&m))),
+        frame_url: Some(|props| gmaps::frame_url(&map_props(props))),
         to_markdown: |props, _, indent, out| {
-            let get = |k: &str| props[k].as_str().unwrap_or("").to_string();
-            let m = gmaps::MapProps {
-                pb: get("mapsPb"),
-                mid: get("mapsMid"),
-                q: get("mapsQ"),
-                ll: get("mapsLl"),
-                zoom: get("mapsZoom"),
-            };
-            if let Some(url) = gmaps::open_url(&m) {
+            if let Some(url) = gmaps::open_url(&map_props(props)) {
                 out.push_str(&format!("{indent}[Google マップ]({url})\n"));
             }
         },
@@ -85,6 +87,9 @@ pub const EMBEDS: &[Embed] = &[
         from_url: Some(|url| {
             tweet::tweet_id(url).filter(|_| url.contains('/')).map(|id| json!({ "tweetId": id }))
         }),
+        // ID そのものも受け付ける（投稿者・本文は、挿入するときにサーバーが oEmbed から取る）
+        from_input: Some(|input| tweet::tweet_id(input).map(|id| json!({ "tweetId": id }))),
+        frame_url: Some(|props| tweet::frame_url(props["tweetId"].as_str()?)),
         // 本文を引用で、その後ろに投稿へのリンク（取り込むと tweet ブロックに戻る）
         to_markdown: |props, _, indent, out| {
             let Some(id) = props["tweetId"].as_str().filter(|s| !s.is_empty()) else { return };
@@ -117,6 +122,8 @@ pub const EMBEDS: &[Embed] = &[
         props: &[],
         frame_src: &[],
         from_url: None,
+        from_input: None,
+        frame_url: None,
         // リンクと、各ファイルをコードブロックで（読み出した側で中身も読めるように）
         to_markdown: |props, _, indent, out| {
             let url = props["url"].as_str().unwrap_or("");
@@ -147,6 +154,8 @@ pub const EMBEDS: &[Embed] = &[
         props: &[],
         frame_src: &[],
         from_url: None,
+        from_input: None,
+        frame_url: None,
         to_markdown: |props, _, indent, out| {
             let url = props["url"].as_str().unwrap_or("");
             let title = props["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(url);
@@ -160,6 +169,8 @@ pub const EMBEDS: &[Embed] = &[
         props: &[],
         frame_src: &[],
         from_url: None,
+        from_input: None,
+        frame_url: None,
         // linkCard はタイトルを props ではなく content（インライン）に持つ
         to_markdown: |props, body, indent, out| {
             let url = props["url"].as_str().unwrap_or("");
@@ -185,6 +196,25 @@ pub fn from_url(url: &str) -> Option<(&'static str, Value)> {
     EMBEDS.iter().find_map(|e| e.from_url.and_then(|f| f(url)).map(|props| (e.kind, props)))
 }
 
+/// 編集画面のダイアログに入力されたものから、その種類の埋め込みの props を作る。作れなければ None
+pub fn from_input(kind: &str, input: &str) -> Option<Value> {
+    find(kind)?.from_input?(input)
+}
+
+/// iframe の URL。iframe で表示しない種類・値が正しくないときは None
+pub fn frame_url(kind: &str, props: &Value) -> Option<String> {
+    find(kind)?.frame_url?(props)
+}
+
+fn map_props(props: &Value) -> gmaps::MapProps {
+    let get = |k: &str| props[k].as_str().unwrap_or("").to_string();
+    gmaps::MapProps { pb: get("mapsPb"), mid: get("mapsMid"), q: get("mapsQ"), ll: get("mapsLl"), zoom: get("mapsZoom") }
+}
+
+fn map_json(m: &gmaps::MapProps) -> Value {
+    json!({ "mapsPb": m.pb, "mapsMid": m.mid, "mapsQ": m.q, "mapsLl": m.ll, "mapsZoom": m.zoom })
+}
+
 /// CSP の frame-src に並べるオリジン（空白区切り）
 pub fn frame_src() -> String {
     EMBEDS.iter().flat_map(|e| e.frame_src).copied().collect::<Vec<_>>().join(" ")
@@ -208,49 +238,60 @@ fn push_props(props: &Value, keys: &[&str], out: &mut String) {
     }
 }
 
-/// URL の受け付けの例（URL、作られる埋め込みの type。None は埋め込みにしない）。
-/// ブラウザ側の判定（今後の wasm・TS）でも同じ例を使って確かめる
-pub const URL_CASES: &[(&str, Option<&str>)] = &[
-    // YouTube
-    ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s", Some("youtube")),
-    ("https://youtu.be/dQw4w9WgXcQ?si=abc", Some("youtube")),
-    ("https://youtube.com/shorts/dQw4w9WgXcQ", Some("youtube")),
-    ("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", Some("youtube")),
-    ("https://www.youtube.com/channel/UCxxxxxxxxx", None),
-    ("https://example.com/watch?v=dQw4w9WgXcQ", None),
-    ("https://www.youtube.com/watch?v=short", None),
-    // Google マップ
-    ("https://www.google.com/maps/embed?pb=!1m3!1d3240.8", Some("googleMap")),
-    ("https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMn", Some("googleMap")),
-    ("https://www.google.com/maps/place/%E6%9D%B1%E4%BA%AC%E9%A7%85/@35.68,139.76,17z", Some("googleMap")),
-    ("https://maps.google.com/maps?q=%E6%9C%AD%E5%B9%8C&z=12", Some("googleMap")),
-    ("https://www.google.com/maps/embed?pb=!1m2;x", None),
-    ("https://www.google.com/maps/dir/A/B", None),
-    ("https://www.google.com/search?q=a", None),
-    ("https://example.com/maps/place/x/@35,139,10z", None),
-    ("https://maps.app.goo.gl/abc", None),
-    // X の投稿
-    ("https://x.com/elonmusk/status/1585341984679469056", Some("tweet")),
-    ("https://twitter.com/elonmusk/status/1585341984679469056?s=20&t=abc", Some("tweet")),
-    ("https://mobile.twitter.com/a/status/1585341984679469056", Some("tweet")),
-    ("https://x.com/i/web/status/1585341984679469056", Some("tweet")),
-    ("1585341984679469056", None),
-    ("https://x.com/elonmusk", None),
-    ("https://example.com/a/status/1585341984679469056", None),
-    // どれでもない
-    ("https://gist.github.com/o/abc", None),
-    ("https://example.com/", None),
-    ("javascript:alert(1)", None),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// testdata/urls.json（フロントの vitest も同じものを読む）
+    fn cases(name: &str) -> Vec<Value> {
+        let all: Value = serde_json::from_str(include_str!("../testdata/urls.json")).unwrap();
+        all[name].as_array().unwrap_or_else(|| panic!("urls.json に {name} がありません")).clone()
+    }
+
     #[test]
-    fn url_cases() {
-        for (url, want) in URL_CASES {
-            assert_eq!(from_url(url).map(|(k, _)| k), *want, "{url}");
+    fn from_url_cases() {
+        for c in cases("from_url") {
+            let url = c["url"].as_str().unwrap();
+            assert_eq!(from_url(url).map(|(k, _)| k), c["kind"].as_str(), "{url}");
+        }
+    }
+
+    #[test]
+    fn from_input_cases() {
+        for c in cases("from_input") {
+            let (kind, input) = (c["kind"].as_str().unwrap(), c["input"].as_str().unwrap());
+            assert_eq!(from_input(kind, input).unwrap_or(Value::Null), c["props"], "{kind}: {input}");
+        }
+    }
+
+    #[test]
+    fn frame_url_cases() {
+        for c in cases("frame_url") {
+            let kind = c["kind"].as_str().unwrap();
+            let got = frame_url(kind, &c["props"]);
+            assert_eq!(got.as_deref(), c["url"].as_str(), "{kind}: {}", c["props"]);
+            // iframe の URL は、その埋め込みの frame-src のオリジンでなければ CSP で止まる
+            if let Some(u) = got {
+                let origin = url::Url::parse(&u).unwrap().origin().ascii_serialization();
+                assert!(find(kind).unwrap().frame_src.contains(&origin.as_str()), "{u} は frame-src に無い");
+            }
+        }
+    }
+
+    #[test]
+    fn every_iframe_embed_has_frame_url_cases() {
+        let kinds: Vec<String> = cases("frame_url").iter().map(|c| c["kind"].as_str().unwrap().to_string()).collect();
+        for e in EMBEDS.iter().filter(|e| e.frame_url.is_some()) {
+            assert!(!e.frame_src.is_empty(), "{} は frame_src が空", e.kind);
+            assert!(kinds.iter().any(|k| k == e.kind), "{} の frame_url の例が urls.json に無い", e.kind);
+        }
+    }
+
+    #[test]
+    fn safe_url_cases() {
+        for c in cases("safe_url") {
+            let url = c["url"].as_str().unwrap();
+            assert_eq!(crate::sanitize::is_safe_url(url), c["safe"].as_bool().unwrap(), "{url:?}");
         }
     }
 

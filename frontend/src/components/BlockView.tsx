@@ -3,6 +3,7 @@ import { useApp } from '../AppContext'
 import { Katex } from '../katex'
 import { linkHost } from '../linkHost'
 import { navigate } from '../router'
+import { safeUrl } from '../safeUrl'
 import { isVideoId } from '../youtube'
 import { embedUrl, mapProps } from '../gmaps'
 import BookmarkCard from './BookmarkCard'
@@ -42,19 +43,6 @@ const ALIGN = new Set(['left', 'center', 'right', 'justify'])
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
-
-export function safeUrl(raw: unknown, allowMailto = true): string | undefined {
-  const s = str(raw)
-  // 空白や制御文字を挟んで "java\tscript:" のようにすり抜けるのを防ぐ
-  // eslint-disable-next-line no-control-regex
-  const norm = s.replace(/[\s\u0000-\u001f]/g, '').toLowerCase()
-  if (!norm) return undefined
-  if (/^[/#?]/.test(norm)) return s
-  const scheme = norm.match(/^([a-z][a-z0-9+.-]*):/)?.[1]
-  if (!scheme) return s
-  if (scheme === 'http' || scheme === 'https' || (allowMailto && scheme === 'mailto')) return s
-  return undefined
-}
 
 function colorClass(text: unknown, bg: unknown): string {
   const c: string[] = []

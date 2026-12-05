@@ -37,7 +37,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 
 編集画面の wasm：`npm run dev` は、先に `npm run wasm`（[frontend/scripts/build-wasm.mjs](frontend/scripts/build-wasm.mjs)）で `backend/crates/brikrs-core-wasm` をビルドし、`frontend/src/wasm/`（Git 管理外）に置く。初めてのときは `rustup target add wasm32-unknown-unknown` と `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る。wasm-bindgen-cli の版は `backend/Cargo.lock` の wasm-bindgen と完全に同じでなければならず、Dockerfile の `WASM_BINDGEN_VERSION` も合わせる（食い違っていれば `npm run wasm` が止まって、入れるべき版を表示する）。`npm run build` を手元で走らせるときも、先に `npm run wasm` が要る（Docker のビルドでは wasm のステージが作る）。wasm は編集画面（Editor）を開いたときだけ読み込み、閲覧者には配らない。Rust 側を変えたら `npm run wasm` で作り直す（版番号が画面と違えばブラウザのコンソールに警告が出る）
 
-テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせを、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（10秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
+テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせを、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（10秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
 
 ## 初期データ（サンプルページ）
 
@@ -144,7 +144,9 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
   - 公開範囲を限ったページの画像は、URL を知っていれば見られる（保存名は推測できないランダム。下書きと同じ）
 - **ロック**（`pages.is_locked`）：見られる人は編集もできる、という今までの決まりの例外。編集の判定は `ensure_editable`（本文の更新・設定・版の復元）、移動・ゴミ箱の判定は `ensure_unlocked`（`move_to`・`trash_page` の中なので API と CLI の両方に効く）。ロックしたページはゴミ箱に入らないので、ゴミ箱の復元・完全な削除では見ない
 - **埋め込みの登録表**（`backend/crates/brikrs-core/src/embed.rs` の `EMBEDS`）：埋め込みの種類ごとに、保存時に検査する値（props のキーと検査関数）、CSP の `frame-src` に足す宛先、URL だけの段落から作るブロック（Markdown の取り込み）、Markdown への書き出し、検索用テキストを1か所に持つ。sanitize・plaintext・markdown とサーバーの CSP はこの表を引く。Gist・Web ブックマークの取得（GitHub API・OGP）はサーバー側（`backend/src/api`）に残し、表には値の扱いだけを置く
-  - 埋め込みを足すときは、`EMBEDS` に1行（と URL の解析・値の検査の関数）、取り込みの URL を `URL_CASES` に、フロントエンドのブロック定義（`frontend/src/components/Editor.tsx`・`BlockView.tsx`）を足す。props のキーと種類の名前は、すべての埋め込みで重ならないようにする（テストで確かめている）
+  - 編集画面のダイアログ（YouTube・Google マップ・X）の入力の読み取りは、表の `from_input` を wasm から呼ぶ（サーバーと同じ実装）。iframe の URL（`frame_url`）は、閲覧画面では TS（`youtube.ts` などの `embedUrl`）が組み立てる（閲覧者に wasm を配らないため）。両方が同じ答えになることと、iframe の URL が `frame-src` に入っていることを、`testdata/urls.json` の例でテストする（`cargo test` と `npm test`）
+  - 埋め込みを足すときは、`EMBEDS` に1行（と URL の解析・値の検査の関数）、例を `testdata/urls.json` に、フロントエンドのブロック定義（`frontend/src/components/Editor.tsx`・`BlockView.tsx`）と、iframe で出すなら `src/urls.test.ts` の組み立ての対応を足す。props のキーと種類の名前は、すべての埋め込みで重ならないようにする（テストで確かめている）
+  - リンク・画像の URL の検査は、保存時のサーバー（`sanitize.rs` の `is_safe_url`）と閲覧画面（`frontend/src/safeUrl.ts`）の2か所にある。同じ例でテストして、答えを揃えている
 
 ## セキュリティ
 
@@ -220,13 +222,15 @@ backend/src/
 backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（サーバーとブラウザの wasm で共有する予定）
   sanitize.rs, plaintext.rs  ブロック JSON の URL 検査、検索用テキストの抽出
   refs.rs, markdown.rs       本文からの参照（ページリンク・画像）の抽出、Markdown ⇔ ブロック JSON の変換
-  embed.rs                   埋め込みの登録表（値の検査・frame-src・Markdown・検索用テキスト）
+  embed.rs                   埋め込みの登録表（値の検査・frame-src・Markdown・検索用テキスト・ダイアログの入力・iframe の URL）
+  （testdata/urls.json）     URL の判定の例（cargo test と frontend の npm test が読む）
   youtube.rs, gmaps.rs, tweet.rs  埋め込みの URL の解析と値の検査
 backend/crates/brikrs-core-wasm/  brikrs-core を編集画面から呼ぶための wasm の薄いラッパー（wasm-bindgen）
 backend/tests/               閲覧権限の結合テスト（MariaDB が要る）
 frontend/src/
   api.ts, router.ts, App.tsx
-  coreWasm.ts                wasm（brikrs-core）の読み込み。wasm/ は npm run wasm で作る（Git 管理外）
+  coreWasm.ts                wasm（brikrs-core）の読み込み（useCore）。wasm/ は npm run wasm で作る（Git 管理外）
+  safeUrl.ts, urls.test.ts   閲覧画面の URL の検査と、サーバーと同じ答えになるかのテスト（vitest）
   components/                Sidebar, PageView, Editor（遅延読み込み）, BlockView（閲覧用の描画）, PageLink, SearchDialog, HistoryDialog, TrashPage, ...
 ```
 

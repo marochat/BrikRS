@@ -26,6 +26,25 @@ pub fn video_id(raw: &str) -> Option<String> {
     is_video_id(&id).then_some(id)
 }
 
+/// 編集画面のダイアログに入力されたもの：動画の URL（`https://` を省いたものも）か、動画 ID そのもの
+/// （Markdown の取り込みは `video_id` だけ。11文字の単語の段落を動画にしないため）
+pub fn from_input(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if is_video_id(s) {
+        return Some(s.to_string());
+    }
+    let has_scheme = s
+        .split_once(':')
+        .is_some_and(|(scheme, _)| scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b)));
+    if has_scheme { video_id(s) } else { video_id(&format!("https://{s}")) }
+}
+
+/// iframe の URL（クッキーを使わない youtube-nocookie.com。CSP の frame-src で許している）
+pub fn frame_url(id: &str) -> Option<String> {
+    is_video_id(id).then(|| format!("https://www.youtube-nocookie.com/embed/{id}?autoplay=1"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

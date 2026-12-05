@@ -445,9 +445,10 @@ export default function Editor({ pageId, initialContent, editable, onChange }: P
   const onEditorKeyDown = useEditorKeyDown(editor)
   const onDropCapture = useTableImageDrop(editor)
 
-  // 編集画面を開いたら wasm（brikrs-core）を読み込んでおく。今は読み込めるかの確認だけ（段階2-2 で使い始める）
+  // 編集画面を開いたら wasm（brikrs-core）を読み込んでおく（埋め込みのダイアログの判定で使う）。
+  // 読み込めなかったときは、ダイアログを開いたときに useCore が知らせる
   useEffect(() => {
-    if (editable) loadCore().catch((e) => console.error('[wasm] 読み込めませんでした', e))
+    if (editable) loadCore().catch(() => {})
   }, [editable])
 
   return (

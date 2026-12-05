@@ -52,6 +52,14 @@ pub fn status_url(id: &str, handle: &str) -> String {
     }
 }
 
+/// 公式の表示の iframe（CSP の frame-src で許している）。色は見る人の設定で決まるので、ここでは light
+/// （フロントの tweet.ts の embedUrl と同じ形。CSP とテストのため）
+pub fn frame_url(id: &str) -> Option<String> {
+    is_tweet_id(id).then(|| {
+        format!("https://platform.twitter.com/embed/Tweet.html?id={id}&embedId=brikrs-{id}&dnt=true&lang=ja&theme=light")
+    })
+}
+
 /// oEmbed の html（`<blockquote class="twitter-tweet"><p>本文</p>&mdash; 名前 (@名前) <a>日付</a></blockquote>`）
 /// から取り出したもの
 #[derive(Debug, Default, PartialEq, Eq)]

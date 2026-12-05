@@ -12,8 +12,15 @@ pub fn version() -> String {
     env!("BRIKRS_VERSION").to_string()
 }
 
-/// CSP の frame-src に入れる宛先（サーバーと同じ登録表から）。wasm から brikrs-core を呼べることの確認用
+/// CSP の frame-src に入れる宛先（サーバーと同じ登録表から）
 #[wasm_bindgen(js_name = frameSrc)]
 pub fn frame_src() -> String {
     brikrs_core::embed::frame_src()
+}
+
+/// 編集画面のダイアログに入力されたもの（URL・ID・埋め込みコード）から、埋め込みの props を作る（サーバーと同じ判定）。
+/// props は JSON の文字列で返す（serde-wasm-bindgen を入れずに済ませるため）。作れなければ undefined
+#[wasm_bindgen(js_name = embedFromInput)]
+pub fn embed_from_input(kind: &str, input: &str) -> Option<String> {
+    brikrs_core::embed::from_input(kind, input).map(|v| v.to_string())
 }

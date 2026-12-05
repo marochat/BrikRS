@@ -105,7 +105,7 @@
   - 保存済みの埋め込みが、そのまま表示・書き出しできる（DB のマイグレーションは不要のはず）
   - 新しい埋め込みを足すときに触る所が「登録表の1項目＋フロントのブロック定義」だけになる。その手順を README の「設計メモ」に書く
   - 各埋め込みの「受け付ける URL／断る URL」のテスト用データが `brikrs-core` にある（段階2でも使う）
-- **実施（0.16.6）**：`brikrs-core/src/embed.rs` の `EMBEDS`（YouTube・Google マップ・X・Gist・Web ブックマーク・リンクカード）。保存時の検査・`frame-src`・Markdown の書き出しと取り込み・検索用テキストを表から引く。テスト用データは `URL_CASES`
+- **実施（0.16.6）**：`brikrs-core/src/embed.rs` の `EMBEDS`（YouTube・Google マップ・X・Gist・Web ブックマーク・リンクカード）。保存時の検査・`frame-src`・Markdown の書き出しと取り込み・検索用テキストを表から引く。テスト用データは `URL_CASES`（2-2 で `testdata/urls.json` に移した）
   - 表示用 URL の組み立ては、今はフロント（`youtube.ts`・`gmaps.ts`・`tweet.ts`）にしか無いので表に入れていない。段階2でフロントの判定を wasm に寄せるときに足す
 
 ---
@@ -142,6 +142,10 @@
   - 編集画面の埋め込みの判定がサーバーと同じ実装になっている
   - 同じテスト用データで、Rust（`cargo test`）と TS（vitest）の両方が通る
   - サーバー側の検査はそのまま残す（wasm の判定は使い勝手のためで、安全はサーバーで守る）
+- **実施**：
+  - 登録表に `from_input`（ダイアログの入力：URL のほか、YouTube の動画 ID・`https://` を省いた URL、Google マップの埋め込みコード、X の投稿の ID）と `frame_url`（iframe の URL）を足した。wasm から `embedFromInput` を呼び、YouTube・Google マップ・X のダイアログで使う（`frontend/src/coreWasm.ts` の `useCore`）。TS の `parseVideoId`・`parseMap` は消した。X のダイアログは送る前に読み取れるかを確かめる（wasm を読み込めなければ今までどおりサーバーが判定）
+  - テスト用データは `backend/crates/brikrs-core/testdata/urls.json`（`from_url`・`from_input`・`frame_url`・`safe_url`）。期待値は消す前の TS の実装から作り、Rust の答えと一致することを確かめた。vitest（`npm test`）は、TS の `safeUrl`・`embedUrl` と、ビルドした wasm の `embedFromInput` を同じデータで確かめる。Rust 側は、iframe の URL が frame-src のオリジンであることも確かめる
+  - `safeUrl` は `frontend/src/safeUrl.ts` に分け、サーバーの `is_safe_url` と同じ判定に揃えた。違っていたのは、TS が通して Rust が断っていた形だけ（`foo/bar:baz` のように `:` の前がスキームの形でないもの、U+0080〜U+009F の制御文字を挟んだもの、ASCII 以外の文字を含むスキーム）。保存時にサーバーが空にしているので、表示は変わらない
 
 ---
 

@@ -1,0 +1,621 @@
+{
+ "_": "埋め込みの URL の判定と URL の検査の例。Rust（brikrs-core の embed.rs のテスト）とフロント（vitest、src/urls.test.ts）の両方がこのファイルを読む。from_url：Markdown の取り込み（URL だけの段落）。from_input：編集画面のダイアログの入力（wasm）。frame_url：iframe の URL（閲覧画面は TS で組み立てる）。safe_url：リンク・画像の URL として通すか（サーバーの保存時の検査と、閲覧画面の safeUrl）",
+ "from_url": [
+  {
+   "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s",
+   "kind": "youtube"
+  },
+  {
+   "url": "https://youtu.be/dQw4w9WgXcQ?si=abc",
+   "kind": "youtube"
+  },
+  {
+   "url": "https://youtube.com/shorts/dQw4w9WgXcQ",
+   "kind": "youtube"
+  },
+  {
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+   "kind": "youtube"
+  },
+  {
+   "url": "https://www.youtube.com/channel/UCxxxxxxxxx",
+   "kind": null
+  },
+  {
+   "url": "https://example.com/watch?v=dQw4w9WgXcQ",
+   "kind": null
+  },
+  {
+   "url": "https://www.youtube.com/watch?v=short",
+   "kind": null
+  },
+  {
+   "url": "dQw4w9WgXcQ",
+   "kind": null
+  },
+  {
+   "url": "https://www.google.com/maps/embed?pb=!1m3!1d3240.8",
+   "kind": "googleMap"
+  },
+  {
+   "url": "https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMn",
+   "kind": "googleMap"
+  },
+  {
+   "url": "https://www.google.com/maps/place/%E6%9D%B1%E4%BA%AC%E9%A7%85/@35.68,139.76,17z",
+   "kind": "googleMap"
+  },
+  {
+   "url": "https://maps.google.com/maps?q=%E6%9C%AD%E5%B9%8C&z=12",
+   "kind": "googleMap"
+  },
+  {
+   "url": "https://www.google.com/maps/embed?pb=!1m2;x",
+   "kind": null
+  },
+  {
+   "url": "https://www.google.com/maps/dir/A/B",
+   "kind": null
+  },
+  {
+   "url": "https://www.google.com/search?q=a",
+   "kind": null
+  },
+  {
+   "url": "https://example.com/maps/place/x/@35,139,10z",
+   "kind": null
+  },
+  {
+   "url": "https://maps.app.goo.gl/abc",
+   "kind": null
+  },
+  {
+   "url": "https://x.com/elonmusk/status/1585341984679469056",
+   "kind": "tweet"
+  },
+  {
+   "url": "https://twitter.com/elonmusk/status/1585341984679469056?s=20&t=abc",
+   "kind": "tweet"
+  },
+  {
+   "url": "https://mobile.twitter.com/a/status/1585341984679469056",
+   "kind": "tweet"
+  },
+  {
+   "url": "https://x.com/i/web/status/1585341984679469056",
+   "kind": "tweet"
+  },
+  {
+   "url": "1585341984679469056",
+   "kind": null
+  },
+  {
+   "url": "https://x.com/elonmusk",
+   "kind": null
+  },
+  {
+   "url": "https://example.com/a/status/1585341984679469056",
+   "kind": null
+  },
+  {
+   "url": "https://gist.github.com/o/abc",
+   "kind": null
+  },
+  {
+   "url": "https://example.com/",
+   "kind": null
+  },
+  {
+   "url": "javascript:alert(1)",
+   "kind": null
+  }
+ ],
+ "from_input": [
+  {
+   "kind": "youtube",
+   "input": "dQw4w9WgXcQ",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": " https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s ",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "youtu.be/dQw4w9WgXcQ",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "www.youtube.com/shorts/dQw4w9WgXcQ",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "http://m.youtube.com/watch?v=dQw4w9WgXcQ",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=x",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "https://www.youtube.com/live/dQw4w9WgXcQ?si=a",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "https://www.youtube.com/embed/dQw4w9WgXcQ",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "https://www.youtube.com/v/dQw4w9WgXcQ",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "youtube",
+   "input": "https://youtube.com/channel/UCxxxxxxxxx",
+   "props": null
+  },
+  {
+   "kind": "youtube",
+   "input": "https://example.com/watch?v=dQw4w9WgXcQ",
+   "props": null
+  },
+  {
+   "kind": "youtube",
+   "input": "dQw4w9WgXc",
+   "props": null
+  },
+  {
+   "kind": "youtube",
+   "input": "javascript:alert(1)",
+   "props": null
+  },
+  {
+   "kind": "youtube",
+   "input": "ftp://youtu.be/dQw4w9WgXcQ",
+   "props": null
+  },
+  {
+   "kind": "youtube",
+   "input": "",
+   "props": null
+  },
+  {
+   "kind": "youtube",
+   "input": "https://www.youtube.com/watch?v=dQw4w9WgXc%51",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3240.8!2d139.767!3d35.681!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x60188bfbd89f700b%3A0x277c49ba34ed38!2z5p2x5Lqs6aeF!5e0!3m2!1sja!2sjp!4v1700000000000!5m2!1sja!2sjp",
+   "props": {
+    "mapsPb": "!1m18!1m12!1m3!1d3240.8!2d139.767!3d35.681!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x60188bfbd89f700b%3A0x277c49ba34ed38!2z5p2x5Lqs6aeF!5e0!3m2!1sja!2sjp!4v1700000000000!5m2!1sja!2sjp",
+    "mapsMid": "",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "<iframe src=\"https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3240.8!2d139.767!3d35.681!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x60188bfbd89f700b%3A0x277c49ba34ed38!2z5p2x5Lqs6aeF!5e0!3m2!1sja!2sjp!4v1700000000000!5m2!1sja!2sjp\" width=\"600\" height=\"450\" style=\"border:0;\" allowfullscreen=\"\" loading=\"lazy\"></iframe>",
+   "props": {
+    "mapsPb": "!1m18!1m12!1m3!1d3240.8!2d139.767!3d35.681!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x60188bfbd89f700b%3A0x277c49ba34ed38!2z5p2x5Lqs6aeF!5e0!3m2!1sja!2sjp!4v1700000000000!5m2!1sja!2sjp",
+    "mapsMid": "",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "<IFRAME SRC='https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz012345&amp;ehbc=2E312F' width=\"640\"></IFRAME>",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "1AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "<iframe data-src=\"https://example.com/\" src=\"https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMn\"></iframe>",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "1AbCdEfGhIjKlMn",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "<iframe src=\"https://example.com/maps/embed?pb=!1m2\"></iframe>",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "<iframes src=\"https://www.google.com/maps/embed?pb=!1m2\"></iframes>",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/d/viewer?mid=1AbCdEfGhIjKlMnOpQrStUvWxYz012345&ll=35.6,139.7&z=10",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "1AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/place/%E6%9D%B1%E4%BA%AC%E9%A7%85/@35.6812362,139.7645445,17z/data=!3m1!4b1",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "東京駅",
+    "mapsLl": "35.6812362,139.7645445",
+    "mapsZoom": "17"
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.co.jp/maps/place/Tokyo+Station/@35.68,139.76,15.5z",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "Tokyo Station",
+    "mapsLl": "35.68,139.76",
+    "mapsZoom": "15"
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/@35.68,139.76,1234m/data=!3m1!1e3",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "35.68,139.76",
+    "mapsLl": "35.68,139.76",
+    "mapsZoom": ""
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/search/ramen/@35.68,139.76,14z",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "ramen",
+    "mapsLl": "35.68,139.76",
+    "mapsZoom": "14"
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://maps.google.com/maps?q=%E6%9C%AD%E5%B9%8C&z=12",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "札幌",
+    "mapsLl": "",
+    "mapsZoom": "12"
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps?q=Kyoto&ll=35.0,135.7",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "Kyoto",
+    "mapsLl": "35.0,135.7",
+    "mapsZoom": ""
+   }
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/embed?pb=!1m2;x",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/embed/v1/place?key=K&q=a",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/dir/A/B",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/search?q=a",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://maps.app.goo.gl/abc",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "www.google.com/maps/place/x",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "https://www.google.com/maps/place/@91,0,10z",
+   "props": null
+  },
+  {
+   "kind": "googleMap",
+   "input": "",
+   "props": null
+  },
+  {
+   "kind": "tweet",
+   "input": "1585341984679469056",
+   "props": {
+    "tweetId": "1585341984679469056"
+   }
+  },
+  {
+   "kind": "tweet",
+   "input": "https://x.com/elonmusk/status/1585341984679469056",
+   "props": {
+    "tweetId": "1585341984679469056"
+   }
+  },
+  {
+   "kind": "tweet",
+   "input": "https://twitter.com/a/status/1585341984679469056?s=20",
+   "props": {
+    "tweetId": "1585341984679469056"
+   }
+  },
+  {
+   "kind": "tweet",
+   "input": "https://x.com/i/web/status/1585341984679469056",
+   "props": {
+    "tweetId": "1585341984679469056"
+   }
+  },
+  {
+   "kind": "tweet",
+   "input": "https://x.com/elonmusk",
+   "props": null
+  },
+  {
+   "kind": "tweet",
+   "input": "https://example.com/a/status/1",
+   "props": null
+  },
+  {
+   "kind": "tweet",
+   "input": "x.com/a/status/1",
+   "props": null
+  },
+  {
+   "kind": "tweet",
+   "input": "",
+   "props": null
+  }
+ ],
+ "frame_url": [
+  {
+   "kind": "youtube",
+   "props": {
+    "videoId": "dQw4w9WgXcQ"
+   },
+   "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1"
+  },
+  {
+   "kind": "googleMap",
+   "props": {
+    "mapsPb": "!1m18!1m12!1m3!1d3240.8!2d139.767!3d35.681!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x60188bfbd89f700b%3A0x277c49ba34ed38!2z5p2x5Lqs6aeF!5e0!3m2!1sja!2sjp!4v1700000000000!5m2!1sja!2sjp",
+    "mapsMid": "",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   },
+   "url": "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3240.8!2d139.767!3d35.681!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x60188bfbd89f700b%3A0x277c49ba34ed38!2z5p2x5Lqs6aeF!5e0!3m2!1sja!2sjp!4v1700000000000!5m2!1sja!2sjp"
+  },
+  {
+   "kind": "googleMap",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "1AbCdEfGhIjKlMn",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   },
+   "url": "https://www.google.com/maps/d/embed?mid=1AbCdEfGhIjKlMn"
+  },
+  {
+   "kind": "googleMap",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "東京駅",
+    "mapsLl": "35.6812362,139.7645445",
+    "mapsZoom": "17"
+   },
+   "url": "https://www.google.com/maps?q=%E6%9D%B1%E4%BA%AC%E9%A7%85&ll=35.6812362,139.7645445&z=17&output=embed"
+  },
+  {
+   "kind": "googleMap",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "Tokyo Station (Marunouchi) !*'~&=#?",
+    "mapsLl": "",
+    "mapsZoom": ""
+   },
+   "url": "https://www.google.com/maps?q=Tokyo%20Station%20(Marunouchi)%20!*'~%26%3D%23%3F&output=embed"
+  },
+  {
+   "kind": "googleMap",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "Kyoto",
+    "mapsLl": "",
+    "mapsZoom": "22"
+   },
+   "url": "https://www.google.com/maps?q=Kyoto&output=embed"
+  },
+  {
+   "kind": "googleMap",
+   "props": {
+    "mapsPb": "",
+    "mapsMid": "",
+    "mapsQ": "",
+    "mapsLl": "",
+    "mapsZoom": ""
+   },
+   "url": null
+  },
+  {
+   "kind": "googleMap",
+   "props": {
+    "mapsPb": "!1m2\"><script>",
+    "mapsMid": "",
+    "mapsQ": "fallback",
+    "mapsLl": "",
+    "mapsZoom": ""
+   },
+   "url": "https://www.google.com/maps?q=fallback&output=embed"
+  },
+  {
+   "kind": "tweet",
+   "props": {
+    "tweetId": "1585341984679469056"
+   },
+   "url": "https://platform.twitter.com/embed/Tweet.html?id=1585341984679469056&embedId=brikrs-1585341984679469056&dnt=true&lang=ja&theme=light"
+  }
+ ],
+ "safe_url": [
+  {
+   "url": "https://example.com/a?b=c",
+   "safe": true
+  },
+  {
+   "url": "http://x",
+   "safe": true
+  },
+  {
+   "url": "HTTPS://X",
+   "safe": true
+  },
+  {
+   "url": "mailto:a@example.com",
+   "safe": true
+  },
+  {
+   "url": "/p/3",
+   "safe": true
+  },
+  {
+   "url": "#h",
+   "safe": true
+  },
+  {
+   "url": "?q=1",
+   "safe": true
+  },
+  {
+   "url": "//evil.example/",
+   "safe": true
+  },
+  {
+   "url": "page/3",
+   "safe": true
+  },
+  {
+   "url": "javascript:alert(1)",
+   "safe": false
+  },
+  {
+   "url": " JaVa\tScRiPt:alert(1)",
+   "safe": false
+  },
+  {
+   "url": "java\nscript:x",
+   "safe": false
+  },
+  {
+   "url": "java\u0000script:x",
+   "safe": false
+  },
+  {
+   "url": "javascript:x",
+   "safe": false
+  },
+  {
+   "url": "java script:x",
+   "safe": false
+  },
+  {
+   "url": "java　script:x",
+   "safe": false
+  },
+  {
+   "url": "data:text/html,<script>",
+   "safe": false
+  },
+  {
+   "url": "vbscript:x",
+   "safe": false
+  },
+  {
+   "url": "blob:https://x/y",
+   "safe": false
+  },
+  {
+   "url": "tel:123",
+   "safe": false
+  },
+  {
+   "url": "foo/bar:baz",
+   "safe": false
+  },
+  {
+   "url": "1http://x",
+   "safe": false
+  },
+  {
+   "url": "hİttp:x",
+   "safe": false
+  }
+ ]
+}

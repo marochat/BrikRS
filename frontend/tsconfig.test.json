@@ -1,0 +1,10 @@
+{
+  // テスト（vitest、Node で動かす）。src の中のコードは tsconfig.app.json と同じ設定で、Node の型も使える
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src/**/*.test.ts"],
+  "exclude": []
+}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type DbColumn, type RowSummary } from '../api'
 import { displayTitle } from '../AppContext'
 import { navigate, pagePath } from '../router'
-import { safeUrl } from './BlockView'
+import { safeUrl } from '../safeUrl'
 import DatabaseColumnsDialog from './DatabaseColumnsDialog'
 
 type SortKey = { col: string; dir: 1 | -1 } | null

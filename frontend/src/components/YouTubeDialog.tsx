@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from 'react'
-import { parseVideoId, thumbnailUrl } from '../youtube'
+import { coreStatusText, useCore } from '../coreWasm'
+import { thumbnailUrl } from '../youtube'
 import Modal from './Modal'
 
 /** YouTube 動画の URL を入力するダイアログ。動画 ID が読み取れたら onDone に渡す */
 export default function YouTubeDialog({ onDone, onClose }: { onDone: (videoId: string) => void; onClose: () => void }) {
   const [url, setUrl] = useState('')
-  const id = parseVideoId(url)
+  // 読み取りはサーバーと同じ判定（wasm の brikrs-core）
+  const { core, failed } = useCore()
+  const id = core?.embedFromInput('youtube', url)?.videoId ?? null
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -32,6 +35,8 @@ export default function YouTubeDialog({ onDone, onClose }: { onDone: (videoId: s
           />
           {id ? (
             <img className="youtube-dialog-preview" src={thumbnailUrl(id)} alt="" />
+          ) : !core ? (
+            <p className={failed ? 'error m-0' : 'muted small m-0'}>{coreStatusText(failed)}</p>
           ) : (
             <p className={url.trim() ? 'error m-0' : 'muted small m-0'}>
               {url.trim() ? 'YouTube の動画の URL として読み取れません' : '動画のページ（共有ボタンの URL でも可）の URL を貼り付けます。'}
