@@ -3,6 +3,16 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.17.0 - 2026-12-05
+
+### 変更
+- CSP の `script-src` に `'wasm-unsafe-eval'` を足した（編集画面で wasm を動かすため。JS の `eval` は今までどおり許さない）
+
+### 内部の変更
+- 編集画面で、サーバーと同じ Rust の処理（`brikrs-core`）を wasm で読み込む仕組みを作った（`backend/crates/brikrs-core-wasm`）。今は読み込めるかの確認だけで、画面の動きは変わらない。wasm は編集画面を開いたときだけ読み込み、閲覧者には配らない（閲覧者が読む JS の大きさは変わらない）
+- 開発環境：`npm run dev` の前に wasm をビルドする（`npm run wasm`）。初めてのときは `rustup target add wasm32-unknown-unknown` と `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る
+- Docker のビルドに wasm のステージを足した（ビルドする機械の CPU のまま動くので、Mac の buildx でも時間はほとんど増えない）。イメージは約0.3MB 増える
+
 ## 0.16.6 - 2026-12-05
 
 ### 内部の変更
