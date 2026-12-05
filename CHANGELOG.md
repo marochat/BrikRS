@@ -3,6 +3,20 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.19.0 - 2026-12-06
+
+### 追加
+- MCP サーバー `brikrs-mcp`（`backend/crates/brikrs-mcp`）：Claude Code・Claude デスクトップなどの MCP クライアントから、BrikRS を調べる・書き込む道具として使う。手元の PC で動かし（stdio）、API トークンで `/api/v1/` を呼ぶだけで、サーバーに新しい入口は無い。入れ方と登録の手順は README
+  - 読み取り：`search_pages`・`get_page`・`list_pages`・`get_thread`・`recent_changes`
+  - 書き込み：`create_page`・`reply`・`move_page`・`trash_page`。書き込みトークンのときだけ出る
+  - `trash_page` は、消すページの今のタイトルと一致しなければ断る（id の取り違え防止）。1ページずつ利用者に確認するよう、説明文で指示している。消したものは画面のゴミ箱から戻せる
+  - 接続先（`BRIKRS_URL`）は https だけ（http は localhost だけ）。転送（リダイレクト）には従わない
+- `/api/v1/recent`：最近の更新（画面の「最近の更新」と同じ30件。タイムラインの投稿・返信は除く）
+
+### 内部の変更
+- 閲覧権限の結合テストに、トークンでの「最近の更新」が画面の API と一致し、見えないページが混ざらないことの確認を足した
+- `brikrs-mcp` は workspace の一員だが `default-members` には入れていない（Docker のビルドには入らない。テストは `cargo test -p brikrs-mcp`）
+
 ## 0.18.0 - 2026-12-05
 
 ### 追加
