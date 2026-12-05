@@ -14,6 +14,8 @@ RUN npm run build
 FROM rust:1.99-slim-trixie AS backend
 WORKDIR /src
 COPY backend/Cargo.toml backend/Cargo.lock ./
+# 共有クレート（DB に依存しない処理）。backend/ を根にした workspace の一員
+COPY backend/crates ./crates
 COPY backend/src ./src
 # 初期データ（サンプルページ）の画像。実行ファイルに埋め込む
 COPY backend/seed ./seed

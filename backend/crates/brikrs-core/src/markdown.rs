@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
 
-use crate::{auth, gmaps, plaintext, tweet, youtube};
+use crate::{gmaps, plaintext, tweet, youtube};
 
 // ---------- Markdown → ブロック ----------
 
@@ -64,12 +64,11 @@ impl Frame {
     }
 }
 
-fn bid() -> String {
-    auth::random_token()[..12].to_string()
-}
+/// ブロックの id を作る関数（呼ぶ側が渡す。サーバーでは OS の乱数を使う。このクレートは乱数に依存しない）
+pub type NewId<'a> = &'a mut dyn FnMut() -> String;
 
-fn block(kind: &str, props: Value, content: Value, children: Vec<Value>) -> Value {
-    json!({ "id": bid(), "type": kind, "props": props, "content": content, "children": children })
+fn block(new_id: NewId, kind: &str, props: Value, content: Value, children: Vec<Value>) -> Value {
+    json!({ "id": new_id(), "type": kind, "props": props, "content": content, "children": children })
 }
 
 fn text(s: &str, st: Styles, code: bool) -> Value {
@@ -93,22 +92,22 @@ fn only_url(inline: &[Value]) -> Option<&str> {
 }
 
 /// URL だけの段落を埋め込み（YouTube・X の投稿・Google マップ）にする
-fn embed_block(inline: &[Value]) -> Option<Value> {
+fn embed_block(new_id: NewId, inline: &[Value]) -> Option<Value> {
     let url = only_url(inline)?;
     if let Some(id) = youtube::video_id(url) {
-        return Some(block("youtube", json!({ "videoId": id }), json!([]), vec![]));
+        return Some(block(new_id, "youtube", json!({ "videoId": id }), json!([]), vec![]));
     }
     // ID そのもの（数字だけの段落）は投稿にしない
     if let Some(id) = tweet::tweet_id(url).filter(|_| url.contains('/')) {
-        return Some(block("tweet", json!({ "tweetId": id }), json!([]), vec![]));
+        return Some(block(new_id, "tweet", json!({ "tweetId": id }), json!([]), vec![]));
     }
     let m = gmaps::parse(url)?;
     let props = json!({ "mapsPb": m.pb, "mapsMid": m.mid, "mapsQ": m.q, "mapsLl": m.ll, "mapsZoom": m.zoom });
-    Some(block("googleMap", props, json!([]), vec![]))
+    Some(block(new_id, "googleMap", props, json!([]), vec![]))
 }
 
-/// Markdown を BlockNote のブロック配列にする
-pub fn to_blocks(src: &str) -> Value {
+/// Markdown を BlockNote のブロック配列にする。new_id はブロックの id を作る関数
+pub fn to_blocks(src: &str, new_id: NewId) -> Value {
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -183,10 +182,10 @@ pub fn to_blocks(src: &str) -> Value {
                         let parent = stack.last_mut().unwrap();
                         // 画像や数式ブロックだけの段落は、空の段落を残さない
                         let only_blocks = f.inline.is_empty() && !f.after.is_empty();
-                        if let Some(b) = embed_block(&f.inline).filter(|_| f.after.is_empty()) {
+                        if let Some(b) = embed_block(new_id, &f.inline).filter(|_| f.after.is_empty()) {
                             parent.children.push(b);
                         } else if !only_blocks {
-                            parent.children.push(block("paragraph", json!({}), json!(f.inline), vec![]));
+                            parent.children.push(block(new_id, "paragraph", json!({}), json!(f.inline), vec![]));
                         }
                         parent.children.extend(f.after);
                     }
@@ -195,7 +194,7 @@ pub fn to_blocks(src: &str) -> Value {
                     let f = stack.pop().unwrap();
                     let Kind::Heading(n) = f.kind else { unreachable!() };
                     let parent = stack.last_mut().unwrap();
-                    parent.children.push(block("heading", json!({ "level": n }), json!(f.inline), vec![]));
+                    parent.children.push(block(new_id, "heading", json!({ "level": n }), json!(f.inline), vec![]));
                     parent.children.extend(f.after);
                 }
                 TagEnd::BlockQuote(_) => {
@@ -214,7 +213,7 @@ pub fn to_blocks(src: &str) -> Value {
                         }
                     }
                     let parent = stack.last_mut().unwrap();
-                    parent.children.push(block("quote", json!({}), json!(content), vec![]));
+                    parent.children.push(block(new_id, "quote", json!({}), json!(content), vec![]));
                     parent.children.extend(rest);
                 }
                 TagEnd::CodeBlock => {
@@ -223,6 +222,7 @@ pub fn to_blocks(src: &str) -> Value {
                     let src: String = f.inline.iter().filter_map(|v| v["text"].as_str()).collect();
                     let src = src.strip_suffix('\n').unwrap_or(&src);
                     stack.last_mut().unwrap().children.push(block(
+                        new_id,
                         "codeBlock",
                         json!({ "language": lang }),
                         json!([text(src, Styles::default(), false)]),
@@ -243,13 +243,13 @@ pub fn to_blocks(src: &str) -> Value {
                     };
                     let mut children = f.after;
                     children.extend(f.children);
-                    stack.last_mut().unwrap().children.push(block(kind, props, json!(f.inline), children));
+                    stack.last_mut().unwrap().children.push(block(new_id, kind, props, json!(f.inline), children));
                 }
                 TagEnd::Table => {
                     let f = stack.pop().unwrap();
                     let cols = f.rows.first().and_then(|r| r["cells"].as_array()).map_or(0, Vec::len);
                     stack.last_mut().unwrap().children.push(json!({
-                        "id": bid(), "type": "table", "props": {}, "children": [],
+                        "id": new_id(), "type": "table", "props": {}, "children": [],
                         "content": {
                             "type": "tableContent",
                             "columnWidths": vec![Value::Null; cols],
@@ -284,7 +284,7 @@ pub fn to_blocks(src: &str) -> Value {
                     let alt: String = f.inline.iter().filter_map(|v| v["text"].as_str()).collect();
                     let name = url.rsplit('/').next().unwrap_or("").to_string();
                     stack.last_mut().unwrap().after.push(json!({
-                        "id": bid(), "type": "image", "children": [],
+                        "id": new_id(), "type": "image", "children": [],
                         "props": { "url": url, "caption": alt, "name": name },
                     }));
                 }
@@ -305,13 +305,13 @@ pub fn to_blocks(src: &str) -> Value {
             ),
             // 数式ブロックは独立したブロックなので、画像と同じく段落の後ろに出す
             Event::DisplayMath(s) => stack.last_mut().unwrap().after.push(json!({
-                "id": bid(), "type": "formula", "props": { "formula": s.trim() }, "children": [],
+                "id": new_id(), "type": "formula", "props": { "formula": s.trim() }, "children": [],
             })),
             Event::SoftBreak | Event::HardBreak => {
                 push_inline(&mut stack, &mut links, text("\n", Styles::default(), false))
             }
             Event::Rule => stack.last_mut().unwrap().children.push(json!({
-                "id": bid(), "type": "divider", "props": {}, "children": [],
+                "id": new_id(), "type": "divider", "props": {}, "children": [],
             })),
             Event::TaskListMarker(c) => stack.last_mut().unwrap().checked = Some(c),
             _ => {}
@@ -583,6 +583,15 @@ fn inline_md(content: &Value, titles: &HashMap<i32, String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// テスト用：連番の id で変換する
+    fn to_blocks(src: &str) -> Value {
+        let mut n = 0;
+        super::to_blocks(src, &mut || {
+            n += 1;
+            format!("b{n}")
+        })
+    }
 
     #[test]
     fn converts_basic_markdown() {

@@ -35,7 +35,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 # Docker のコンテナ（8081）を相手にするなら：BRIKRS_BACKEND=http://127.0.0.1:8081 npm run dev
 ```
 
-テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせを、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（10秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
+テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせを、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（10秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
 
 ## 初期データ（サンプルページ）
 
@@ -203,16 +203,20 @@ compose.dev.yml              開発用 MariaDB
 deploy/                      サーバー用 compose のひな形、イメージ転送スクリプト
 backend/src/
   main.rs                    CLI（serve / migrate / maintenance / seed / create-user / reset-totp / page / healthcheck）、ルーター
-  cli.rs, markdown.rs        brikrs page（投稿・読み出し）と、Markdown ⇔ ブロック JSON の変換
+  cli.rs                     brikrs page（投稿・読み出し）
+  access.rs                  公開範囲（誰がどのページを見られるか）の判定
   auth.rs                    パスワード、セッション、CSRF、回数制限
-  sanitize.rs, plaintext.rs  ブロック JSON の URL 検査、検索用テキストの抽出
-  refs.rs                    本文からページリンク・画像の参照を抜き出す
   totp.rs                    2段階認証のコード計算、QR コード、リカバリーコード
   maintenance.rs             定期的な掃除
   seed.rs                    初期データ（サンプルページ）。画像は backend/seed/
   public.rs                  Atom フィードと、OGP を差し込んだ HTML
   entity/, migration/        SeaORM のエンティティとマイグレーション
-  api/                       pages, revisions, trash, search, uploads, session, users
+  api/                       pages/（作成・編集、設定、タイムライン、移動など）, revisions, trash, search, uploads, session, users
+backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（サーバーとブラウザの wasm で共有する予定）
+  sanitize.rs, plaintext.rs  ブロック JSON の URL 検査、検索用テキストの抽出
+  refs.rs, markdown.rs       本文からの参照（ページリンク・画像）の抽出、Markdown ⇔ ブロック JSON の変換
+  youtube.rs, gmaps.rs, tweet.rs  埋め込みの URL の解析と値の検査
+backend/tests/               閲覧権限の結合テスト（MariaDB が要る）
 frontend/src/
   api.ts, router.ts, App.tsx
   components/                Sidebar, PageView, Editor（遅延読み込み）, BlockView（閲覧用の描画）, PageLink, SearchDialog, HistoryDialog, TrashPage, ...

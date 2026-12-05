@@ -113,7 +113,7 @@ fn inline_text(s: &str) -> (String, bool) {
             (false, "a") => link = Some(String::new()),
             (true, "a") => {
                 if let Some(l) = link.take() {
-                    let shown = crate::ogp::decode_entities(&l);
+                    let shown = crate::html::decode_entities(&l);
                     if ["pic.x.com/", "pic.twitter.com/"].iter().any(|p| shown.trim().starts_with(p)) {
                         media = true;
                     } else {
@@ -128,7 +128,7 @@ fn inline_text(s: &str) -> (String, bool) {
         text.push_str(&l);
     }
     text.push_str(rest);
-    (crate::ogp::decode_entities(&text), media)
+    (crate::html::decode_entities(&text), media)
 }
 
 #[cfg(test)]

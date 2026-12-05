@@ -510,6 +510,7 @@ dependencies = [
  "argon2",
  "axum",
  "axum-extra",
+ "brikrs-core",
  "captcha",
  "chrono",
  "cookie",
@@ -519,7 +520,6 @@ dependencies = [
  "hex",
  "hmac",
  "lettre",
- "pulldown-cmark",
  "qrcode",
  "reqwest",
  "rustls",
@@ -535,6 +535,15 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "brikrs-core"
+version = "0.0.0"
+dependencies = [
+ "pulldown-cmark",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

@@ -377,7 +377,7 @@ async fn post(db: &DatabaseConnection, args: &[String]) -> anyhow::Result<()> {
         Some(t) => (t, src.as_str()),
         None => split_title(&src).map_or((String::new(), src.as_str()), |(t, b)| (t, b)),
     };
-    let content = markdown::to_blocks(body);
+    let content = markdown::to_blocks(body, &mut || crate::auth::random_token()[..12].to_string());
     if title.trim().is_empty() && content.as_array().is_none_or(Vec::is_empty) {
         bail!("タイトルも本文もありません");
     }

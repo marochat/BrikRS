@@ -17,27 +17,22 @@ use tower_http::{
 };
 
 mod access;
+// DB に依存しない処理（crates/brikrs-core）。crate::sanitize などの名前で使えるようにしておく
+use brikrs_core::{markdown, plaintext, refs, sanitize, tweet};
 mod api;
 mod auth;
 mod captcha;
 mod cli;
 mod entity;
 mod error;
-mod gmaps;
 mod guest;
 mod migration;
 mod mail;
 mod maintenance;
-mod markdown;
 mod ogp;
-mod plaintext;
 mod public;
-mod refs;
-mod sanitize;
 mod seed;
 mod totp;
-mod tweet;
-mod youtube;
 
 #[derive(Clone)]
 pub struct AppState {

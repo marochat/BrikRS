@@ -74,7 +74,7 @@
 
 - **目的**：DB にもサーバーにも依存しない純粋なロジックを1つのクレートにまとめる。段階2以降で、これをそのまま wasm にする
 - **変更範囲**
-  - リポジトリの最上位に `Cargo.toml`（workspace）を置き、`backend/` と `crates/brikrs-core/` をメンバーにする。`Cargo.lock` と `target/` の場所が最上位に移るので、`.gitignore`・`Dockerfile`・`deploy/` のスクリプトも合わせて直す
+  - `backend/` を根にした Cargo workspace にし、`backend/crates/brikrs-core/` をメンバーにする（`Cargo.lock`・`target/`・`backend/Cargo.toml` の場所は変えない。Vite の設定・デプロイと版番号のスクリプトがそこを読むため。Dockerfile は `crates/` の COPY を足すだけ）
   - 移すもの（0.16.1 時点で、どれも `serde_json`・`url` 程度にしか依存していない）
     - `sanitize.rs`（URL の検査）、`plaintext.rs`（検索用テキスト）、`refs.rs`（ページリンク・画像の参照）
     - `youtube.rs`・`gmaps.rs`・`tweet.rs` の URL 解析と値の検査
@@ -114,7 +114,7 @@
 
 - **目的**：`brikrs-core` をブラウザで使えるようにする。仕組みだけを小さく通す
 - **変更範囲**
-  - `crates/brikrs-core-wasm/`（新規、薄いラッパー）：`wasm-bindgen` で JS から呼ぶ関数だけを出す。本体の `brikrs-core` には `wasm-bindgen` を入れない
+  - `backend/crates/brikrs-core-wasm/`（新規、薄いラッパー）：`wasm-bindgen` で JS から呼ぶ関数だけを出す。本体の `brikrs-core` には `wasm-bindgen` を入れない
   - ビルド：`wasm-pack build --target web` か `wasm-bindgen-cli`（下の「先に決めること」）。出力を `frontend/src/wasm/` などに置き、Vite から読み込む
   - **遅延読み込み**：Editor と同じく、編集画面を開いたときだけ読み込む。閲覧者のバンドルに入らないことを確かめる
   - **Dockerfile**：wasm をビルドするステージを足す。wasm は CPU に依存しないので、このステージは `FROM --platform=$BUILDPLATFORM` で動かす（Mac の buildx で QEMU を通さず、ビルド時間を増やさないため）
@@ -167,7 +167,7 @@
 - **目的**：Claude Code・Claude デスクトップなどの MCP クライアントから、BrikRS を調べる・書き込む道具として使う
 - **形**：まずは**手元で動く stdio の MCP サーバー**にする。段階3の API をトークンで呼ぶだけの小さなプログラムで、サーバー側に新しい入口を増やさない。サーバー側に HTTP の MCP の入口を置く形は、必要になってから考える
 - **変更範囲**
-  - `crates/brikrs-mcp/`（新規）：Rust の MCP SDK（公式の `rmcp` が候補。版と API は作業時に確認）で stdio サーバーを作る。設定は環境変数（`BRIKRS_URL`・`BRIKRS_TOKEN`）
+  - `backend/crates/brikrs-mcp/`（新規）：Rust の MCP SDK（公式の `rmcp` が候補。版と API は作業時に確認）で stdio サーバーを作る。設定は環境変数（`BRIKRS_URL`・`BRIKRS_TOKEN`）
   - 道具（tool）
     - 読み取り：`search_pages`、`get_page`（Markdown）、`list_pages`（ツリー）、`get_thread`、`recent_changes`
     - 書き込み：`create_page`、`reply`、`move_page`、`trash_page`（書き込みトークンのときだけ出す）
