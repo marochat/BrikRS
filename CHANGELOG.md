@@ -3,6 +3,12 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.16.5 - 2026-12-05
+
+### 内部の変更
+- DB にもサーバーにも依存しない処理（ブロックの保存前の検査・検索用テキスト・参照の抽出・Markdown の変換・YouTube／Google マップ／X の URL の解析）を、共有クレート `backend/crates/brikrs-core` に切り出した。今後、ブラウザ向けの wasm でも同じ実装を使うため。画面・API の挙動は変わらない
+- `backend/` を根にした Cargo workspace にした（`Cargo.lock`・`target/` の場所は変わらない）。Docker のビルドは `backend/crates/` もコピーする
+
 ## 0.16.4 - 2026-12-05
 
 ### 内部の変更
