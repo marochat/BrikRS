@@ -31,9 +31,11 @@ docker compose -f compose.dev.yml up -d          # MariaDB（127.0.0.1:3307）
 cd backend && cp -n .env.example .env
 cargo run -- create-user admin --admin --name 管理者
 cargo run                                         # API（127.0.0.1:8080）
-cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api・/uploads・フィードは 8080 へ中継）
+cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api・/uploads・フィードは 8080 へ中継）。先に編集画面の wasm を作る
 # Docker のコンテナ（8081）を相手にするなら：BRIKRS_BACKEND=http://127.0.0.1:8081 npm run dev
 ```
+
+編集画面の wasm：`npm run dev` は、先に `npm run wasm`（[frontend/scripts/build-wasm.mjs](frontend/scripts/build-wasm.mjs)）で `backend/crates/brikrs-core-wasm` をビルドし、`frontend/src/wasm/`（Git 管理外）に置く。初めてのときは `rustup target add wasm32-unknown-unknown` と `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る。wasm-bindgen-cli の版は `backend/Cargo.lock` の wasm-bindgen と完全に同じでなければならず、Dockerfile の `WASM_BINDGEN_VERSION` も合わせる（食い違っていれば `npm run wasm` が止まって、入れるべき版を表示する）。`npm run build` を手元で走らせるときも、先に `npm run wasm` が要る（Docker のビルドでは wasm のステージが作る）。wasm は編集画面（Editor）を開いたときだけ読み込み、閲覧者には配らない。Rust 側を変えたら `npm run wasm` で作り直す（版番号が画面と違えばブラウザのコンソールに警告が出る）
 
 テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせを、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（10秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
 
@@ -154,7 +156,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 - XSS：本文は BlockNote の JSON として保存し、表示は BlockNote か自前の `BlockView`（React の要素として組み立てる）が行う（生の HTML は解釈しない）。保存時に `href` / `url` / `src` を検査し、`http(s)`・`mailto`・相対パス以外は空にする。`BlockView` も表示時に同じ検査をし、色は決まった色名のクラスにだけ変換する
 - アップロード：形式は拡張子ではなくファイル先頭のバイト列で判定する。SVG は拒否。保存名はランダム（128bit）で、置き場所は静的ファイルとは別のディレクトリ。`nosniff` を付けて配信する
 - SSRF（Web ブックマーク・Gist・X の投稿の取得）：http(s) の 80・443 番だけ。名前解決した IP がすべてグローバルなアドレスであることを確かめ、リダイレクトの行き先ごとに同じ検査をする。システムのプロキシは使わない。さらに、このサーバー自身のグローバル IP（`OGP_DENY_IPS`、未設定なら `PUBLIC_URL` のホスト）にも接続しない。コンテナから自分のグローバル IP へつなぐと、リバースプロキシには Docker の内部 IP からの接続として届くため、プロキシに「内部 IP なら許可」の設定があるとそこを覗けてしまう。`PUBLIC_URL` が CDN の後ろにあるときは、`OGP_DENY_IPS` にサーバーの IP を直接書く（CDN の IP を拒否すると、同じ CDN の他のサイトが取れなくなる）
-- ヘッダー：CSP（`script-src 'self'`。iframe は `frame-src` で youtube-nocookie.com・www.google.com・platform.twitter.com だけ）、`X-Frame-Options: DENY` など
+- ヘッダー：CSP（`script-src 'self' 'wasm-unsafe-eval'`。`'wasm-unsafe-eval'` は編集画面の wasm のためで、JS の `eval` は許さない。iframe は `frame-src` で youtube-nocookie.com・www.google.com・platform.twitter.com だけ）、`X-Frame-Options: DENY` など
 - コンテナ：distroless・nonroot で動かし、シェルは入れない。ヘルスチェックは `brikrs healthcheck` で行う
 
 ## バージョンとリリース
@@ -196,6 +198,7 @@ deploy/push-image.sh myserver          # brikrs:0.2.0 と brikrs:latest を作�
 | フロントの JS（閲覧者が読む分） | 約270KB（gzip 約83KB）。BlockNote を分けた後（2026-10-25）。分ける前は約1.2MB（gzip 約370KB） |
 | フロントの CSS（閲覧者が読む分） | 約205KB（gzip 約30KB）。Bootstrap を含む |
 | フロントの JS（編集者が追加で読む Editor） | 約990KB（gzip 約300KB） |
+| 編集画面の wasm（brikrs-core、編集者だけが読む） | 約297KB（gzip 約128KB）。2026-12-05、Mac。イメージは約0.3MB 増える |
 
 ## ディレクトリ
 
@@ -219,9 +222,11 @@ backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（
   refs.rs, markdown.rs       本文からの参照（ページリンク・画像）の抽出、Markdown ⇔ ブロック JSON の変換
   embed.rs                   埋め込みの登録表（値の検査・frame-src・Markdown・検索用テキスト）
   youtube.rs, gmaps.rs, tweet.rs  埋め込みの URL の解析と値の検査
+backend/crates/brikrs-core-wasm/  brikrs-core を編集画面から呼ぶための wasm の薄いラッパー（wasm-bindgen）
 backend/tests/               閲覧権限の結合テスト（MariaDB が要る）
 frontend/src/
   api.ts, router.ts, App.tsx
+  coreWasm.ts                wasm（brikrs-core）の読み込み。wasm/ は npm run wasm で作る（Git 管理外）
   components/                Sidebar, PageView, Editor（遅延読み込み）, BlockView（閲覧用の描画）, PageLink, SearchDialog, HistoryDialog, TrashPage, ...
 ```
 

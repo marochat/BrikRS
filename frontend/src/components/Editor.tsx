@@ -19,6 +19,7 @@ import {
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/mantine/style.css'
 import { api, type BookmarkData, type GistData, type PageDetail, type TweetData } from '../api'
+import { loadCore } from '../coreWasm'
 import { gistProps } from '../gist'
 import { tweetProps } from '../tweet'
 import type { MapProps } from '../gmaps'
@@ -443,6 +444,11 @@ export default function Editor({ pageId, initialContent, editable, onChange }: P
   const slash = useSlashMenu(editor)
   const onEditorKeyDown = useEditorKeyDown(editor)
   const onDropCapture = useTableImageDrop(editor)
+
+  // 編集画面を開いたら wasm（brikrs-core）を読み込んでおく。今は読み込めるかの確認だけ（段階2-2 で使い始める）
+  useEffect(() => {
+    if (editable) loadCore().catch((e) => console.error('[wasm] 読み込めませんでした', e))
+  }, [editable])
 
   return (
     <>

@@ -5,3 +5,5 @@ backend/.env
 backend/data
 .git
 *.md
+# 編集画面の wasm はイメージの中で作り直す（手元で作ったものを持ち込まない）
+frontend/src/wasm

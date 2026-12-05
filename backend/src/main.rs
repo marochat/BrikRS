@@ -68,10 +68,11 @@ async fn connect() -> anyhow::Result<DatabaseConnection> {
     Ok(db)
 }
 
-/// CSP。frame-src（埋め込みの iframe を許すオリジン）は埋め込みの登録表（brikrs_core::embed）から作る
+/// CSP。frame-src（埋め込みの iframe を許すオリジン）は埋め込みの登録表（brikrs_core::embed）から作る。
+/// 'wasm-unsafe-eval' は編集画面の wasm（brikrs-core）を動かすためだけのもの（'unsafe-eval' は入れない）
 fn content_security_policy() -> String {
     format!(
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
          img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self'; \
          frame-src {}; \
          object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
@@ -401,11 +402,12 @@ async fn serve() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn csp_is_unchanged() {
-        // 0.16.5 まで main.rs に直書きしていた CSP と同じ（frame-src を登録表から作るようにした）
+    fn csp() {
+        // 0.16.5 まで main.rs に直書きしていた CSP に、編集画面の wasm のための 'wasm-unsafe-eval' を足したもの。
+        // 'unsafe-eval'・'unsafe-inline' は script-src に入れない
         assert_eq!(
             super::content_security_policy(),
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
              img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self'; \
              frame-src https://www.youtube-nocookie.com https://www.google.com https://platform.twitter.com; \
              object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"

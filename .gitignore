@@ -3,6 +3,8 @@
 /backend/data
 /frontend/node_modules
 /frontend/dist
+# 編集画面の wasm（npm run wasm で作る）
+/frontend/src/wasm
 /.vscode
 
 # macOS の Finder が作るファイル

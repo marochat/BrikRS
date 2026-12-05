@@ -547,6 +547,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "brikrs-core-wasm"
+version = "0.0.0"
+dependencies = [
+ "brikrs-core",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

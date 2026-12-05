@@ -2,11 +2,33 @@
 # BrikRS：フロントのビルド → Rust のビルド → distroless に実行ファイルと静的ファイルだけを置く
 # ビルドは開発機で行い、サーバーにはイメージだけを持ち込む（サーバー上でビルドしない）
 
+# wasm-bindgen-cli の版。backend/Cargo.lock の wasm-bindgen と同じでなければならない
+# （frontend/scripts/build-wasm.mjs が食い違いを確かめる）
+ARG WASM_BINDGEN_VERSION=0.2.129
+
+# 編集画面で使う wasm（backend/crates/brikrs-core-wasm）。出力は CPU に依存しないので、
+# ビルドする機械の CPU のまま動かす（Mac の buildx で amd64 向けに作るときも QEMU を通さない）
+FROM --platform=$BUILDPLATFORM rust:1.99-slim-trixie AS wasm
+ARG WASM_BINDGEN_VERSION
+RUN rustup target add wasm32-unknown-unknown
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo install wasm-bindgen-cli --version ${WASM_BINDGEN_VERSION} --locked
+WORKDIR /src
+COPY backend/Cargo.toml backend/Cargo.lock ./
+COPY backend/crates ./crates
+# workspace の根（brikrs 本体）のソースは使わないが、Cargo.toml が読めるように空の main.rs を置く
+RUN mkdir src && echo 'fn main() {}' > src/main.rs
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target,id=brikrs-wasm-target \
+    cargo build --locked --profile wasm --target wasm32-unknown-unknown -p brikrs-core-wasm \
+ && wasm-bindgen --target web --out-dir /wasm target/wasm32-unknown-unknown/wasm/brikrs_core_wasm.wasm
+
 FROM node:24-slim AS frontend
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
+COPY --from=wasm /wasm ./src/wasm
 # バージョンの正本（package.json と食い違っていればビルドが止まる）
 COPY backend/Cargo.toml /backend/Cargo.toml
 RUN npm run build

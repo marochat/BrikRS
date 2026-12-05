@@ -1,0 +1,17 @@
+[package]
+name = "brikrs-core-wasm"
+# 版番号はシステム全体で1つ（backend/Cargo.toml が正本）。JS に返す版番号は build.rs がそこから読む
+version = "0.0.0"
+edition = "2024"
+description = "brikrs-core をブラウザ（編集画面）から呼ぶための wasm の薄いラッパー"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+brikrs-core = { path = "../brikrs-core" }
+# frontend/scripts/build-wasm.mjs が、この版と wasm-bindgen-cli の版・Dockerfile の WASM_BINDGEN_VERSION が
+# 揃っているかを確かめる。上げるときは3か所を一緒に変える
+wasm-bindgen = "=0.2.129"

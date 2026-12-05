@@ -127,6 +127,10 @@
   - 閲覧者が読む JS のサイズが変わらない（README「実測」の「フロントの JS（閲覧者が読む分）」と比べる）
   - イメージのサイズの増え方を README「実測」に記録する
   - Mac の `push-host-image.sh` でのビルド時間が大きく増えない
+- **実施**：`backend/crates/brikrs-core-wasm/`（`version`・`frameSrc` の2つだけを出す）、`frontend/scripts/build-wasm.mjs`（`npm run wasm`、`npm run dev` の前にも走る）、`frontend/src/coreWasm.ts`（Editor からだけ読み込む）、Dockerfile の wasm ステージ、CSP の `'wasm-unsafe-eval'`
+  - 道具は wasm-bindgen-cli（下の「先に決めること」1）。版は Cargo.lock に既にあった wasm-bindgen 0.2.129 に `=` で固定し、Dockerfile の `WASM_BINDGEN_VERSION` と揃っているかを `npm run wasm` が確かめる
+  - wasm 専用のプロファイル `[profile.wasm]`（サイズ優先・LTO・strip）。サーバーのリリースビルドには影響しない
+  - 実測（2026-12-05、Mac）：wasm は 297KB（gzip 約128KB）。ほとんどが `url` クレート（国際化ドメイン名の Unicode の表）で、2-2 でも使う。閲覧者が読む JS（index）は 369.84KB のまま変わらない（`import * as` にすると名前空間の補助関数が index に入るので、名前を並べて import する）。イメージは 53.8MB → 54.1MB。`push-host-image.sh` と同じ buildx のビルドで、wasm ステージはビルドする機械の CPU のまま動き、backend のビルドと並行するので全体の時間はほぼ変わらない（wasm-bindgen-cli の `cargo install` は初回だけ約30秒、以後はキャッシュ）
 
 ### 2-2 URL の検査と埋め込みの判定を wasm に寄せる
 
@@ -240,6 +244,6 @@
 
 ## 先に決めること
 
-1. 段階2で wasm のビルドに使う道具（`wasm-pack` か `wasm-bindgen-cli` か）。Windows と Mac の両方に入れる必要がある
+1. ~~段階2で wasm のビルドに使う道具（`wasm-pack` か `wasm-bindgen-cli` か）。Windows と Mac の両方に入れる必要がある~~ → **wasm-bindgen-cli**（2026-12-05）。ビルドのたびに外から道具を取ってこない。Windows にも `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る
 2. 段階3の API で、既存ページの上書きまで入れるか（今の CLI は新規作成だけ）
 3. 段階4の MCP サーバーの配布方法（`cargo install` だけでよいか）

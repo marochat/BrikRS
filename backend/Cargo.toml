@@ -7,8 +7,9 @@ license = "Apache-2.0"
 
 # 共有クレート（crates/）もここを根にした workspace にする（Cargo.lock と target/ は backend/ に1つ）
 [workspace]
-members = ["crates/brikrs-core"]
+members = ["crates/brikrs-core", "crates/brikrs-core-wasm"]
 # cargo build・test・clippy を backend/ で実行したとき、共有クレートも対象にする
+# （brikrs-core-wasm は wasm32 向けにしか作らないので入れない。frontend の npm run wasm で作る）
 default-members = [".", "crates/brikrs-core"]
 
 [dependencies]
@@ -41,3 +42,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2"
 webpki-roots = "1"
+
+# wasm（frontend の npm run wasm）だけで使う。サーバーのリリースビルドには影響しない
+# 閲覧者には配らないが、編集画面で読む量を減らすため、速さよりサイズを優先する
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
