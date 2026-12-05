@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    access::Viewer,
+    access::Access,
     AppState,
     auth::{self, AdminUser},
     captcha,
@@ -193,7 +193,7 @@ pub async fn form_token(
     headers: HeaderMap,
     Query(q): Query<TokenQuery>,
 ) -> AppResult<Json<Value>> {
-    let t = interactions::target(&st, q.page_id, &Viewer::Guest).await?;
+    let t = interactions::target(&st, q.page_id, &Access::guest(&st.db).await?).await?;
     if !t.policy.comments || !t.top_level {
         return Err(AppError::BadRequest("この投稿にはコメントできません".into()));
     }
@@ -235,7 +235,7 @@ impl PublicComment {
 
 /// 投稿の公開中のコメント（古い順）と、その下の管理者の返信。受け付けていなければ空
 pub async fn list(State(st): State<AppState>, Path(id): Path<i32>) -> AppResult<Json<Value>> {
-    let enabled = match interactions::target(&st, id, &Viewer::Guest).await {
+    let enabled = match interactions::target(&st, id, &Access::guest(&st.db).await?).await {
         Ok(t) => t.policy.comments && t.top_level,
         // 閲覧者に見えない投稿（下書きなど）
         Err(AppError::NotFound) => false,
@@ -295,7 +295,7 @@ pub async fn create(
         // 機械には、受け付けたように見せる
         return Ok((StatusCode::ACCEPTED, Json(json!({ "id": 0, "delete_token": "", "status": PENDING }))));
     }
-    let t = interactions::target(&st, id, &Viewer::Guest).await?;
+    let t = interactions::target(&st, id, &Access::guest(&st.db).await?).await?;
     if !t.policy.comments || !t.top_level {
         return Err(AppError::BadRequest("この投稿にはコメントできません".into()));
     }

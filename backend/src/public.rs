@@ -12,7 +12,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde_json::{Value, json};
 
 use crate::{
-    access::Viewer,
+    access::Access,
     AppState,
     api::{self, pages},
     entity::page,
@@ -163,7 +163,7 @@ async fn to_entries(st: &AppState, rows: Vec<page::Model>) -> AppResult<Vec<Entr
 /// サイト全体：最近更新されたページ（タイムラインの投稿は各タイムラインのフィードで）
 pub async fn site_feed(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     let base = base_url(&st, &headers);
-    let hidden = pages::excluded_from_recent(&st.db, &Viewer::Guest).await?;
+    let hidden = pages::excluded_from_recent(&Access::guest(&st.db).await?);
     let mut q = page::Entity::find().filter(page::Column::DeletedAt.is_null());
     if !hidden.is_empty() {
         q = q.filter(page::Column::Id.is_not_in(hidden));
@@ -191,13 +191,14 @@ pub async fn page_feed(
     Path(id): Path<i32>,
 ) -> AppResult<Response> {
     let base = base_url(&st, &headers);
-    let parent = pages::find_visible_page(&st.db, id, &Viewer::Guest).await?;
-    let hidden = pages::hidden_for(&st.db, &Viewer::Guest).await?;
+    let acc = Access::guest(&st.db).await?;
+    let parent = pages::find_visible_page(&st.db, id, &acc).await?;
+    let hidden = acc.hidden();
     let mut q = page::Entity::find()
         .filter(page::Column::ParentId.eq(id))
         .filter(page::Column::DeletedAt.is_null());
     if !hidden.is_empty() {
-        q = q.filter(page::Column::Id.is_not_in(hidden));
+        q = q.filter(page::Column::Id.is_not_in(hidden.iter().copied()));
     }
     let rows = q
         .order_by_desc(page::Column::Id)
@@ -299,7 +300,7 @@ pub async fn page_html(
 }
 
 async fn page_head(st: &AppState, headers: &HeaderMap, id: i32) -> AppResult<String> {
-    let p = pages::find_visible_page(&st.db, id, &Viewer::Guest).await?;
+    let p = pages::find_visible_page(&st.db, id, &Access::guest(&st.db).await?).await?;
     let base = base_url(st, headers);
     let site = site_name(st);
     let title = format!(

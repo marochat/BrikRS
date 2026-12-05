@@ -12,8 +12,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::pages;
-use crate::{AppState, auth::MaybeUser, entity::page, error::AppResult};
+use crate::{AppState, access::Access, auth::MaybeUser, entity::page, error::AppResult};
 
 const MAX_TERMS: usize = 5;
 const MAX_RESULTS: u64 = 50;
@@ -98,10 +97,10 @@ pub async fn search(
     // すべての語を含むページ（語ごとにタイトルか本文のどちらかに含まれればよい）
     let mut cond = Condition::all().add(page::Column::DeletedAt.is_null());
     // 見えないページ（下書き・公開範囲の外と、その子孫）を出さない
-    let v = crate::access::viewer(&st.db, cu.as_ref()).await?;
-    let hidden = pages::hidden_for(&st.db, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let hidden = acc.hidden();
     if !hidden.is_empty() {
-        cond = cond.add(page::Column::Id.is_not_in(hidden));
+        cond = cond.add(page::Column::Id.is_not_in(hidden.iter().copied()));
     }
     for t in &terms {
         let pat = like_pattern(t);

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect};
 
 use crate::{
-    api::pages::PageSummary,
+    api::pages::{self, PageSummary},
     auth::CurrentUser,
     entity::{page_group, user_group, user_group_member},
     error::{AppError, AppResult},
@@ -82,8 +82,8 @@ impl Viewer {
     }
 }
 
-/// ログインしている人の所属グループを読み込んで Viewer にする
-pub async fn viewer(db: &impl ConnectionTrait, cu: Option<&CurrentUser>) -> AppResult<Viewer> {
+/// ログインしている人の所属グループを読み込んで Viewer にする（ハンドラーからは Access::load を使う）
+async fn viewer(db: &impl ConnectionTrait, cu: Option<&CurrentUser>) -> AppResult<Viewer> {
     let Some(cu) = cu else { return Ok(Viewer::Guest) };
     let groups = if cu.user.is_admin {
         HashSet::new()
@@ -91,6 +91,114 @@ pub async fn viewer(db: &impl ConnectionTrait, cu: Option<&CurrentUser>) -> AppR
         user_groups_of(db, cu.user.id).await?
     };
     Ok(Viewer::User { id: cu.user.id, is_admin: cu.user.is_admin, groups })
+}
+
+/// どの範囲のページを読み込んだか
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// ゴミ箱に入っていないページ
+    Live,
+    /// ゴミ箱のページも含める（ゴミ箱の中のページは、削除する前の位置で判定する）
+    WithTrash,
+}
+
+/// 1つのリクエストでの閲覧権限の判定結果。
+/// ページの一覧・グループの対応を1回だけ読み、「見える／見えない」を作って使い回す。
+/// ページを見せる・書き換える処理は、これを受け取って判定する（判定の呼び忘れと、一覧の読み直しを防ぐ）
+pub struct Access {
+    pub viewer: Viewer,
+    scope: Scope,
+    all: Vec<PageSummary>,
+    /// ページ id → 見られるグループ（ゲストと管理者には要らないので空）
+    page_groups: HashMap<i32, HashSet<i32>>,
+    hidden: HashSet<i32>,
+}
+
+impl Access {
+    /// ログインしている人（いなければゲスト）の、ゴミ箱を除いたページについての判定
+    pub async fn load(db: &impl ConnectionTrait, cu: Option<&CurrentUser>) -> AppResult<Self> {
+        Self::for_viewer(db, viewer(db, cu).await?, Scope::Live).await
+    }
+
+    /// ゴミ箱のページも含めた判定（ゴミ箱の一覧・復元・完全な削除、削除したページの版を見るとき）
+    pub async fn load_with_trash(db: &impl ConnectionTrait, cu: Option<&CurrentUser>) -> AppResult<Self> {
+        Self::for_viewer(db, viewer(db, cu).await?, Scope::WithTrash).await
+    }
+
+    /// ゲストとしての判定（フィード・OGP・ゲストコメントは、ログインしていても常にこれ）
+    pub async fn guest(db: &impl ConnectionTrait) -> AppResult<Self> {
+        Self::for_viewer(db, Viewer::Guest, Scope::Live).await
+    }
+
+    pub async fn for_viewer(db: &impl ConnectionTrait, viewer: Viewer, scope: Scope) -> AppResult<Self> {
+        let page_groups = match viewer {
+            Viewer::User { is_admin: false, .. } => page_groups(db).await?,
+            _ => HashMap::new(),
+        };
+        Self::build(db, viewer, scope, page_groups).await
+    }
+
+    async fn build(
+        db: &impl ConnectionTrait,
+        viewer: Viewer,
+        scope: Scope,
+        page_groups: HashMap<i32, HashSet<i32>>,
+    ) -> AppResult<Self> {
+        let all = match scope {
+            Scope::Live => pages::all_summaries(db).await?,
+            Scope::WithTrash => pages::summaries_with_trash(db).await?,
+        };
+        let hidden = hidden_ids(&all, &page_groups, &viewer);
+        Ok(Self { viewer, scope, all, page_groups, hidden })
+    }
+
+    /// 書き込んだ後に、ページの一覧を読み直して判定を作り直す（同じ人、グループの対応は使い回す）
+    pub async fn reload(&self, db: &impl ConnectionTrait, scope: Scope) -> AppResult<Self> {
+        Self::build(db, self.viewer.clone(), scope, self.page_groups.clone()).await
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// 読み込んだ範囲の全ページ（見えないページも含む。移動・ゴミ箱の検査など、サーバー内部の判定用）
+    pub fn all(&self) -> &[PageSummary] {
+        &self.all
+    }
+
+    /// 見えないページの id（自分の設定で見えないページと、その子孫）
+    pub fn hidden(&self) -> &HashSet<i32> {
+        &self.hidden
+    }
+
+    /// 読み込んだ範囲にあって、見えるか
+    pub fn can_see(&self, id: i32) -> bool {
+        !self.hidden.contains(&id) && self.all.iter().any(|p| p.id == id)
+    }
+
+    /// 見えなければ 404（無いページと区別しない。あることも知らせない）
+    pub fn ensure_visible(&self, id: i32) -> AppResult<()> {
+        if self.can_see(id) { Ok(()) } else { Err(AppError::NotFound) }
+    }
+
+    pub fn summary(&self, id: i32) -> Option<&PageSummary> {
+        self.all.iter().find(|p| p.id == id)
+    }
+
+    /// 見えるページの一覧
+    pub fn visible(&self) -> Vec<PageSummary> {
+        self.all.iter().filter(|p| !self.hidden.contains(&p.id)).cloned().collect()
+    }
+
+    /// ログインしていない人に見えないページ（ゲストコメントを受け付けない投稿の判定用）。
+    /// ゲストの判定にグループの対応は要らないので、読み込んだ一覧から作れる
+    pub fn hidden_from_guests(&self) -> HashSet<i32> {
+        if self.viewer.is_guest() {
+            // ゲストに見えないページは、そもそも応答に入らない
+            return HashSet::new();
+        }
+        hidden_ids(&self.all, &HashMap::new(), &Viewer::Guest)
+    }
 }
 
 pub async fn user_groups_of(db: &impl ConnectionTrait, user_id: i32) -> AppResult<HashSet<i32>> {
@@ -132,8 +240,9 @@ pub async fn groups_of_page(db: &impl ConnectionTrait, page_id: i32) -> AppResul
     Ok(ids)
 }
 
-/// viewer に見えないページの id（自分の設定で見えないページと、その子孫）
-pub fn hidden_ids(
+/// viewer に見えないページの id（自分の設定で見えないページと、その子孫）。
+/// ハンドラーからは直接呼ばず、Access を通す
+fn hidden_ids(
     all: &[PageSummary],
     page_groups: &HashMap<i32, HashSet<i32>>,
     viewer: &Viewer,

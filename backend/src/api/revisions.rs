@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::pages::{self, PageDetail, PagePatch};
 use crate::{
     AppState,
-    access,
+    access::Access,
     auth::AuthUser,
     entity::page_revision,
     error::{AppError, AppResult},
@@ -34,8 +34,8 @@ pub async fn list(
     AuthUser(cu): AuthUser,
     Path(page_id): Path<i32>,
 ) -> AppResult<Json<Vec<RevisionSummary>>> {
-    let v = access::viewer(&st.db, Some(&cu)).await?;
-    pages::find_visible_page(&st.db, page_id, &v).await?;
+    let acc = Access::load(&st.db, Some(&cu)).await?;
+    pages::find_visible_page(&st.db, page_id, &acc).await?;
     let revs = page_revision::Entity::find()
         .filter(page_revision::Column::PageId.eq(page_id))
         .order_by_desc(page_revision::Column::Id)
@@ -70,8 +70,8 @@ pub async fn get_one(
     Path(id): Path<i32>,
 ) -> AppResult<Json<Value>> {
     let r = find_revision(&st, id).await?;
-    let v = access::viewer(&st.db, Some(&cu)).await?;
-    pages::ensure_visible_incl_trash(&st.db, r.page_id, &v).await?;
+    // ゴミ箱のページの版も見られる（削除する前の位置で判定する）
+    Access::load_with_trash(&st.db, Some(&cu)).await?.ensure_visible(r.page_id)?;
     Ok(Json(json!({
         "id": r.id,
         "page_id": r.page_id,
@@ -90,11 +90,12 @@ pub async fn restore(
     Path(id): Path<i32>,
 ) -> AppResult<Json<PageDetail>> {
     let r = find_revision(&st, id).await?;
-    let v = access::viewer(&st.db, Some(&cu)).await?;
     let txn = st.db.begin().await?;
     let p = pages::find_live_page_for_update(&txn, r.page_id).await?;
-    pages::ensure_visible(&txn, r.page_id, &v).await?;
-    pages::ensure_editable(&v, &p)?;
+    // 行ロックを取った後に、同じトランザクションで判定する
+    let acc = Access::load(&txn, Some(&cu)).await?;
+    acc.ensure_visible(r.page_id)?;
+    pages::ensure_editable(&acc.viewer, &p)?;
     let patch = PagePatch {
         title: Some(r.title),
         icon: Some(r.icon),

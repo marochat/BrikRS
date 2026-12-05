@@ -30,7 +30,7 @@ use serde::Serialize;
 
 use crate::{
     AppState,
-    access::{self, Viewer},
+    access::Access,
     auth::{self, MaybeUser},
     entity::{comment, page, reaction},
     error::{AppError, AppResult},
@@ -74,11 +74,11 @@ pub struct Target {
     pub top_level: bool,
 }
 
-/// viewer に見えるタイムラインの投稿・返信なら、その受け付けの設定。そうでなければ 404
-/// （見えない人には、ページがあることも知らせない）。ゲストコメントは Viewer::Guest で呼ぶ
-pub async fn target(st: &AppState, page_id: i32, viewer: &Viewer) -> AppResult<Target> {
-    pages::find_visible_page(&st.db, page_id, viewer).await?;
-    let all = pages::visible_summaries(&st.db, viewer).await?;
+/// 見えるタイムラインの投稿・返信なら、その受け付けの設定。そうでなければ 404
+/// （見えない人には、ページがあることも知らせない）。ゲストコメントは Access::guest で呼ぶ
+pub async fn target(st: &AppState, page_id: i32, acc: &Access) -> AppResult<Target> {
+    acc.ensure_visible(page_id)?;
+    let all = acc.visible();
     let (timeline_id, chain) = pages::thread_position(&all, page_id).ok_or(AppError::NotFound)?;
     let timeline = page::Entity::find_by_id(timeline_id)
         .one(&st.db)
@@ -184,13 +184,13 @@ async fn prepare(
     addr: SocketAddr,
     id: i32,
     kind: &str,
-    viewer: &Viewer,
+    acc: &Access,
 ) -> AppResult<String> {
     guest::check_same_origin(headers)?;
     if !KINDS.contains(&kind) {
         return Err(AppError::BadRequest("不明なリアクションです".into()));
     }
-    if !target(st, id, viewer).await?.policy.reactions {
+    if !target(st, id, acc).await?.policy.reactions {
         return Err(AppError::BadRequest("この投稿にはリアクションを付けられません".into()));
     }
     let ip = auth::client_ip(addr, headers, st.trust_proxy);
@@ -204,9 +204,9 @@ async fn stats_of(
     st: &AppState,
     jar: &CookieJar,
     id: i32,
-    viewer: &Viewer,
+    acc: &Access,
 ) -> AppResult<Json<Interactions>> {
-    let policy = target(st, id, viewer).await?.policy;
+    let policy = target(st, id, acc).await?.policy;
     Ok(Json(
         collect(&st.db, jar, policy, &[id], &HashSet::new(), &HashSet::new()).await?,
     ))
@@ -221,8 +221,8 @@ pub async fn add(
     jar: CookieJar,
     Path((id, kind)): Path<(i32, String)>,
 ) -> AppResult<(CookieJar, Json<Interactions>)> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    let ip = prepare(&st, &headers, addr, id, &kind, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let ip = prepare(&st, &headers, addr, id, &kind, &acc).await?;
     let (jar, visitor) = guest::ensure_visitor(&st, jar);
     let mine = reaction::Entity::find()
         .filter(reaction::Column::PageId.eq(id))
@@ -260,7 +260,7 @@ pub async fn add(
         Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {}
         Err(e) => return Err(e.into()),
     }
-    let body = stats_of(&st, &jar, id, &v).await?;
+    let body = stats_of(&st, &jar, id, &acc).await?;
     Ok((jar, body))
 }
 
@@ -273,8 +273,8 @@ pub async fn remove(
     jar: CookieJar,
     Path((id, kind)): Path<(i32, String)>,
 ) -> AppResult<Json<Interactions>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    prepare(&st, &headers, addr, id, &kind, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    prepare(&st, &headers, addr, id, &kind, &acc).await?;
     if let Some(visitor) = guest::visitor_hash(&jar) {
         reaction::Entity::delete_many()
             .filter(reaction::Column::PageId.eq(id))
@@ -283,5 +283,5 @@ pub async fn remove(
             .exec(&st.db)
             .await?;
     }
-    stats_of(&st, &jar, id, &v).await
+    stats_of(&st, &jar, id, &acc).await
 }

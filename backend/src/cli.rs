@@ -245,7 +245,8 @@ async fn trash(db: &DatabaseConnection, args: &[String]) -> anyhow::Result<()> {
         .await
         .map_err(err)?
         .with_context(|| format!("ユーザー {username} はいません"))?;
-    let count = pages::trash_page(db, id, user.id).await.map_err(|e| match e {
+    let all = pages::all_summaries(db).await.map_err(err)?;
+    let count = pages::trash_page(db, &all, id, user.id).await.map_err(|e| match e {
         crate::error::AppError::BadRequest(m) => anyhow::anyhow!("{m}"),
         _ => anyhow::anyhow!("ページ {id} はありません（もうゴミ箱に入っているかもしれません）"),
     })?;
@@ -260,7 +261,8 @@ async fn move_page(db: &DatabaseConnection, args: &[String]) -> anyhow::Result<(
         (Some("--parent"), Some(p)) => Some(p.parse().ok().context("--parent にはページの id か root を指定します")?),
         _ => bail!("{USAGE}"),
     };
-    pages::move_to(db, id, parent_id, None).await.map_err(|e| match e {
+    let all = pages::all_summaries(db).await.map_err(err)?;
+    pages::move_to(db, &all, id, parent_id, None).await.map_err(|e| match e {
         crate::error::AppError::BadRequest(m) => anyhow::anyhow!("移動できませんでした: {m}"),
         e => anyhow::anyhow!("移動できませんでした: {e:?}"),
     })?;
@@ -390,9 +392,12 @@ async fn post(db: &DatabaseConnection, args: &[String]) -> anyhow::Result<()> {
         group_ids.push(g.id);
     }
 
+    let acc = access::Access::for_viewer(db, access::Viewer::cli(user.id), access::Scope::Live)
+        .await
+        .map_err(err)?;
     let p = pages::create_page(
         db,
-        &access::Viewer::cli(user.id),
+        &acc,
         pages::CreateReq {
             parent_id,
             title,

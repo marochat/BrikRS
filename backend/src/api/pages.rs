@@ -17,7 +17,7 @@ use axum_extra::extract::cookie::CookieJar;
 use super::interactions;
 use crate::{
     AppState,
-    access::{self, Viewer},
+    access::{self, Access, Scope, Viewer},
     auth::{AuthUser, MaybeUser},
     entity::{page, page_group, page_link, page_revision, user},
     error::{AppError, AppResult},
@@ -91,27 +91,6 @@ pub async fn summaries_with_trash(db: &impl ConnectionTrait) -> AppResult<Vec<Pa
         .await?)
 }
 
-/// all のうち viewer に見えないページの id（グループの対応は必要なときだけ読む）
-pub async fn hidden_in(
-    db: &impl ConnectionTrait,
-    all: &[PageSummary],
-    viewer: &Viewer,
-) -> AppResult<HashSet<i32>> {
-    if viewer.is_admin() {
-        return Ok(HashSet::new());
-    }
-    let pg = if viewer.is_guest() { HashMap::new() } else { access::page_groups(db).await? };
-    Ok(access::hidden_ids(all, &pg, viewer))
-}
-
-/// viewer に見せてはいけないページの id（管理者なら空）
-pub async fn hidden_for(db: &impl ConnectionTrait, viewer: &Viewer) -> AppResult<HashSet<i32>> {
-    if viewer.is_admin() {
-        return Ok(HashSet::new());
-    }
-    hidden_in(db, &all_summaries(db).await?, viewer).await
-}
-
 /// タイムラインの投稿とその返信（タイムライン表示のページの子孫）。最近の更新やサイトのフィードからは外す
 pub fn timeline_post_ids(all: &[PageSummary]) -> HashSet<i32> {
     let pairs: Vec<(i32, Option<i32>)> = all.iter().map(|p| (p.id, p.parent_id)).collect();
@@ -142,67 +121,29 @@ pub fn thread_position(all: &[PageSummary], id: i32) -> Option<(i32, Vec<i32>)> 
 }
 
 /// 最近の更新・サイトのフィードに出さないページ（閲覧者向けの非公開分と、タイムラインの投稿）
-pub async fn excluded_from_recent(
-    db: &impl ConnectionTrait,
-    viewer: &Viewer,
-) -> AppResult<HashSet<i32>> {
-    let all = all_summaries(db).await?;
-    let mut ex = timeline_post_ids(&all);
-    ex.extend(hidden_in(db, &all, viewer).await?);
-    Ok(ex)
+pub fn excluded_from_recent(acc: &Access) -> HashSet<i32> {
+    let mut ex = timeline_post_ids(acc.all());
+    ex.extend(acc.hidden());
+    ex
 }
 
-/// 見てよいページの一覧（見えないページとその子孫を出さない）
-pub async fn visible_summaries(
-    db: &impl ConnectionTrait,
-    viewer: &Viewer,
-) -> AppResult<Vec<PageSummary>> {
-    let all = all_summaries(db).await?;
-    let hidden = hidden_in(db, &all, viewer).await?;
-    Ok(all.into_iter().filter(|p| !hidden.contains(&p.id)).collect())
-}
-
-/// 見てよいページを取得（ゴミ箱のもの、viewer に見えないものは 404。あることも知らせない）
+/// 見てよいページを取得（ゴミ箱のもの、見えないものは 404。あることも知らせない）
 pub async fn find_visible_page(
     db: &impl ConnectionTrait,
     id: i32,
-    viewer: &Viewer,
+    acc: &Access,
 ) -> AppResult<page::Model> {
-    let p = find_live_page(db, id).await?;
-    ensure_visible(db, id, viewer).await?;
-    Ok(p)
-}
-
-/// ゴミ箱のページも含めて、viewer に見えなければ 404（削除する前の位置で判定する）
-pub async fn ensure_visible_incl_trash(
-    db: &impl ConnectionTrait,
-    id: i32,
-    viewer: &Viewer,
-) -> AppResult<()> {
-    if viewer.is_admin() {
-        return Ok(());
-    }
-    let all = summaries_with_trash(db).await?;
-    if hidden_in(db, &all, viewer).await?.contains(&id) {
-        return Err(AppError::NotFound);
-    }
-    Ok(())
-}
-
-/// viewer に見えなければ 404
-pub async fn ensure_visible(db: &impl ConnectionTrait, id: i32, viewer: &Viewer) -> AppResult<()> {
-    if hidden_for(db, viewer).await?.contains(&id) {
-        return Err(AppError::NotFound);
-    }
-    Ok(())
+    debug_assert_eq!(acc.scope(), Scope::Live);
+    acc.ensure_visible(id)?;
+    find_live_page(db, id).await
 }
 
 pub async fn list(
     State(st): State<AppState>,
     MaybeUser(cu): MaybeUser,
 ) -> AppResult<Json<Vec<PageSummary>>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    Ok(Json(visible_summaries(&st.db, &v).await?))
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    Ok(Json(acc.visible()))
 }
 
 /// root と、parent_id を辿ってその下にある全ページの id を、浅い順の段ごとに返す
@@ -393,8 +334,8 @@ pub async fn get_one(
     MaybeUser(cu): MaybeUser,
     Path(id): Path<i32>,
 ) -> AppResult<Json<PageDetail>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    let p = find_visible_page(&st.db, id, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let p = find_visible_page(&st.db, id, &acc).await?;
     Ok(Json(detail(&st.db, p).await?))
 }
 
@@ -454,21 +395,21 @@ pub async fn create(
     AuthUser(cu): AuthUser,
     Json(req): Json<CreateReq>,
 ) -> AppResult<Json<PageDetail>> {
-    let v = access::viewer(&st.db, Some(&cu)).await?;
-    let p = create_page(&st.db, &v, req).await?;
+    let acc = Access::load(&st.db, Some(&cu)).await?;
+    let p = create_page(&st.db, &acc, req).await?;
     Ok(Json(detail(&st.db, p).await?))
 }
 
-/// ページを兄弟の末尾に作る（API と CLI で共用）。親は viewer に見えるページでなければならない
+/// ページを兄弟の末尾に作る（API と CLI で共用）。親は見えるページでなければならない
 pub async fn create_page(
     db: &DatabaseConnection,
-    viewer: &Viewer,
+    acc: &Access,
     req: CreateReq,
 ) -> AppResult<page::Model> {
-    let user_id = viewer.user_id().ok_or(AppError::Unauthorized)?;
+    let user_id = acc.viewer.user_id().ok_or(AppError::Unauthorized)?;
     validate_title(&req.title)?;
     let visibility = req.visibility.unwrap_or_else(|| access::PUBLIC.into());
-    let group_ids = access::validate(db, viewer, &visibility, &req.group_ids).await?;
+    let group_ids = access::validate(db, &acc.viewer, &visibility, &req.group_ids).await?;
     let content = match req.content {
         Some(c) => Some(sanitize::sanitize_blocks(c).map_err(|e| AppError::BadRequest(e.into()))?),
         None => None,
@@ -490,7 +431,7 @@ pub async fn create_page(
         None => "page".into(),
     };
     if let Some(pid) = req.parent_id {
-        find_visible_page(db, pid, viewer).await?;
+        find_visible_page(db, pid, acc).await?;
     }
     // 兄弟の末尾に追加する
     let last = page::Entity::find()
@@ -652,11 +593,12 @@ pub async fn update(
     Path(id): Path<i32>,
     Json(req): Json<UpdateReq>,
 ) -> AppResult<Json<PageDetail>> {
-    let v = access::viewer(&st.db, Some(&cu)).await?;
     let txn = st.db.begin().await?;
     let p = find_live_page_for_update(&txn, id).await?;
-    ensure_visible(&txn, id, &v).await?;
-    ensure_editable(&v, &p)?;
+    // 行ロックを取った後に、同じトランザクションで判定する
+    let acc = Access::load(&txn, Some(&cu)).await?;
+    acc.ensure_visible(id)?;
+    ensure_editable(&acc.viewer, &p)?;
     if req.base_version.is_some_and(|v| v != p.version) {
         let latest = serde_json::to_value(detail(&txn, p).await?).map_err(anyhow::Error::from)?;
         return Err(AppError::Conflict(latest));
@@ -677,8 +619,8 @@ pub async fn backlinks(
     MaybeUser(cu): MaybeUser,
     Path(id): Path<i32>,
 ) -> AppResult<Json<Vec<PageSummary>>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    find_visible_page(&st.db, id, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    find_visible_page(&st.db, id, &acc).await?;
     let from: Vec<i32> = page_link::Entity::find()
         .select_only()
         .column(page_link::Column::FromPageId)
@@ -689,13 +631,7 @@ pub async fn backlinks(
     if from.is_empty() {
         return Ok(Json(vec![]));
     }
-    Ok(Json(
-        visible_summaries(&st.db, &v)
-            .await?
-            .into_iter()
-            .filter(|p| from.contains(&p.id))
-            .collect(),
-    ))
+    Ok(Json(acc.visible().into_iter().filter(|p| from.contains(&p.id)).collect()))
 }
 
 #[derive(Deserialize)]
@@ -780,8 +716,9 @@ pub async fn update_settings(
     Path(id): Path<i32>,
     Json(req): Json<SettingsReq>,
 ) -> AppResult<Json<PageDetail>> {
-    let v = access::viewer(&st.db, Some(&cu)).await?;
-    let p = find_visible_page(&st.db, id, &v).await?;
+    let acc = Access::load(&st.db, Some(&cu)).await?;
+    let v = &acc.viewer;
+    let p = find_visible_page(&st.db, id, &acc).await?;
     let parent_id = p.parent_id;
     let changes_access = req.is_draft.is_some() || req.visibility.is_some() || req.group_ids.is_some();
     if changes_access && !v.can_manage(p.created_by) {
@@ -794,7 +731,7 @@ pub async fn update_settings(
             "ロックを掛けたり外したりできるのは、ページを作った人と管理者だけです".into(),
         ));
     }
-    ensure_editable(&v, &p)?;
+    ensure_editable(v, &p)?;
     // 公開範囲とグループは組で置き換える（片方だけなら、もう片方は今の値）
     let new_access = match (&req.visibility, &req.group_ids) {
         (None, None) => None,
@@ -804,7 +741,7 @@ pub async fn update_settings(
                 Some(g) => g.clone(),
                 None => access::groups_of_page(&st.db, id).await?,
             };
-            Some((access::validate(&st.db, &v, &vis, &gs).await?, vis))
+            Some((access::validate(&st.db, v, &vis, &gs).await?, vis))
         }
     };
     // 固定できるのはタイムラインの直下の投稿だけ（返信は固定しない）
@@ -877,8 +814,8 @@ pub async fn recent(
     State(st): State<AppState>,
     MaybeUser(cu): MaybeUser,
 ) -> AppResult<Json<Vec<Value>>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    let hidden = excluded_from_recent(&st.db, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let hidden = excluded_from_recent(&acc);
     let mut q = page::Entity::find()
         .select_only()
         .columns([
@@ -947,21 +884,17 @@ fn month_range(month: &str, tz: i64) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     Some((utc(start), utc(next)))
 }
 
-/// タイムラインの投稿（子ページ）を絞り込むクエリ。閲覧者には下書きを含めない
-async fn visible_children(
-    db: &DatabaseConnection,
-    id: i32,
-    viewer: &Viewer,
-) -> AppResult<sea_orm::Select<page::Entity>> {
-    find_visible_page(db, id, viewer).await?;
-    let hidden = hidden_for(db, viewer).await?;
+/// タイムラインの投稿（子ページ）を絞り込むクエリ。見えないもの（他の人の下書きなど）を含めない
+fn visible_children(id: i32, acc: &Access) -> AppResult<sea_orm::Select<page::Entity>> {
+    acc.ensure_visible(id)?;
     let q = page::Entity::find()
         .filter(page::Column::ParentId.eq(id))
         .filter(page::Column::DeletedAt.is_null());
+    let hidden = acc.hidden();
     Ok(if hidden.is_empty() {
         q
     } else {
-        q.filter(page::Column::Id.is_not_in(hidden))
+        q.filter(page::Column::Id.is_not_in(hidden.iter().copied()))
     })
 }
 
@@ -986,9 +919,8 @@ pub async fn rows(
     MaybeUser(cu): MaybeUser,
     Path(id): Path<i32>,
 ) -> AppResult<Json<Vec<Value>>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    let records = visible_children(&st.db, id, &v)
-        .await?
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let records = visible_children(id, &acc)?
         .select_only()
         .columns([
             page::Column::Id,
@@ -1029,7 +961,7 @@ pub async fn rows(
                     "updated_at": r.updated_at,
                     "is_locked": r.is_locked,
                     // ロック中の行は、作った人と管理者だけが編集できる
-                    "can_edit": !r.is_locked || v.can_manage(r.created_by),
+                    "can_edit": !r.is_locked || acc.viewer.can_manage(r.created_by),
                 })
             })
             .collect(),
@@ -1045,8 +977,8 @@ pub async fn posts(
     Path(id): Path<i32>,
     Query(q): Query<PostsQuery>,
 ) -> AppResult<Json<Value>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    let children = visible_children(&st.db, id, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let children = visible_children(id, &acc)?;
     let timeline = find_live_page(&st.db, id).await?;
     let range = match q.month.as_deref() {
         Some(m) => Some(
@@ -1082,15 +1014,14 @@ pub async fn posts(
         .await?;
     let has_more = rows.len() as u64 > MAX_POSTS_PER_REQUEST;
     rows.truncate(MAX_POSTS_PER_REQUEST as usize);
-    let out = with_replies(&st.db, &v, rows).await?;
-    let pinned_out = with_replies(&st.db, &v, pinned).await?;
+    let out = with_replies(&st.db, &acc, rows).await?;
+    let pinned_out = with_replies(&st.db, &acc, pinned).await?;
     let top: HashSet<i32> = out.iter().chain(&pinned_out).map(|n| n.post.id).collect();
     let mut ids = Vec::new();
     collect_ids(&out, &mut ids);
     collect_ids(&pinned_out, &mut ids);
     let policy = interactions::policy_of(&st, &timeline);
-    let guest_hidden = guest_hidden(&st.db, &v).await?;
-    let inter = interactions::collect(&st.db, &jar, policy, &ids, &top, &guest_hidden).await?;
+    let inter = interactions::collect(&st.db, &jar, policy, &ids, &top, &acc.hidden_from_guests()).await?;
     Ok(Json(json!({
         "pinned": pinned_out,
         "posts": out,
@@ -1118,15 +1049,15 @@ pub struct PostNode {
 /// roots それぞれに、その下の返信（見てよいものだけ）を新しい順の木にして付ける
 async fn with_replies(
     db: &impl ConnectionTrait,
-    viewer: &Viewer,
+    acc: &Access,
     roots: Vec<page::Model>,
 ) -> AppResult<Vec<PostNode>> {
     if roots.is_empty() {
         return Ok(vec![]);
     }
-    let all = all_summaries(db).await?;
-    let hidden = hidden_in(db, &all, viewer).await?;
-    let pairs: Vec<(i32, Option<i32>)> = all
+    let hidden = acc.hidden();
+    let pairs: Vec<(i32, Option<i32>)> = acc
+        .all()
         .iter()
         .filter(|p| !hidden.contains(&p.id))
         .map(|p| (p.id, p.parent_id))
@@ -1169,21 +1100,15 @@ async fn with_replies(
 
 /// タイムラインの投稿・返信のスレッド：所属するタイムライン、元の投稿から親までの投稿（古い順）、
 /// このページへの返信の木。タイムラインの配下でなければ 404
-/// ログインしていない人に見えないページ（ゲストコメントを受け付けない）。ログインしていなければ、
-/// そもそも見えないページは応答に入らないので空でよい
-async fn guest_hidden(db: &impl ConnectionTrait, viewer: &Viewer) -> AppResult<HashSet<i32>> {
-    if viewer.is_guest() { Ok(HashSet::new()) } else { hidden_for(db, &Viewer::Guest).await }
-}
-
 pub async fn thread(
     State(st): State<AppState>,
     MaybeUser(cu): MaybeUser,
     jar: CookieJar,
     Path(id): Path<i32>,
 ) -> AppResult<Json<Value>> {
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    let p = find_visible_page(&st.db, id, &v).await?;
-    let all = visible_summaries(&st.db, &v).await?;
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let p = find_visible_page(&st.db, id, &acc).await?;
+    let all = acc.visible();
     let (timeline_id, chain) = thread_position(&all, id).ok_or(AppError::NotFound)?;
     let timeline = all.iter().find(|s| s.id == timeline_id).cloned();
     let mut ancestors = if chain.is_empty() {
@@ -1196,7 +1121,7 @@ pub async fn thread(
     };
     // chain は近い順なので、元の投稿が先頭に来るよう逆に並べる
     ancestors.sort_by_key(|a| std::cmp::Reverse(chain.iter().position(|&c| c == a.id)));
-    let replies = with_replies(&st.db, &v, vec![p])
+    let replies = with_replies(&st.db, &acc, vec![p])
         .await?
         .pop()
         .map_or_else(Vec::new, |n| n.replies);
@@ -1208,8 +1133,7 @@ pub async fn thread(
         Some(t) => interactions::policy_of(&st, &t),
         None => interactions::Policy::default(),
     };
-    let guest_hidden = guest_hidden(&st.db, &v).await?;
-    let inter = interactions::collect(&st.db, &jar, policy, &ids, &top, &guest_hidden).await?;
+    let inter = interactions::collect(&st.db, &jar, policy, &ids, &top, &acc.hidden_from_guests()).await?;
     Ok(Json(json!({
         "timeline": timeline,
         "ancestors": details(&st.db, ancestors).await?,
@@ -1232,9 +1156,8 @@ pub async fn archive(
     Query(q): Query<ArchiveQuery>,
 ) -> AppResult<Json<Vec<Value>>> {
     let tz = clamp_tz(q.tz);
-    let v = access::viewer(&st.db, cu.as_ref()).await?;
-    let created: Vec<DateTime<Utc>> = visible_children(&st.db, id, &v)
-        .await?
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    let created: Vec<DateTime<Utc>> = visible_children(id, &acc)?
         .select_only()
         .column(page::Column::CreatedAt)
         .into_tuple()
@@ -1275,41 +1198,43 @@ pub async fn move_page(
     Path(id): Path<i32>,
     Json(req): Json<MoveReq>,
 ) -> AppResult<Json<Vec<PageSummary>>> {
-    let v = access::viewer(&st.db, Some(&cu)).await?;
-    let all = all_summaries(&st.db).await?;
-    let hidden = hidden_in(&st.db, &all, &v).await?;
-    let Some(me) = all.iter().find(|p| p.id == id) else { return Err(AppError::NotFound) };
-    if hidden.contains(&id) || req.parent_id.is_some_and(|pid| hidden.contains(&pid)) {
-        return Err(AppError::NotFound);
+    let acc = Access::load(&st.db, Some(&cu)).await?;
+    acc.ensure_visible(id)?;
+    if let Some(pid) = req.parent_id {
+        acc.ensure_visible(pid)?;
     }
+    let all = acc.all();
+    let Some(me) = acc.summary(id) else { return Err(AppError::NotFound) };
     // 祖先の下書き・公開範囲の制限が変わる移動は、見える人が増える（外へ出す）か、減る（他の人の
     // ページを自分の下書きの下へ入れると、作った人も見られなくなる）。それを決められるのは作った人と管理者。
     // 同じ制限の中での付け替え（同じグループのページの下どうし）は誰でもできる
-    if access::restricting_ancestors(&all, me.parent_id)
-        != access::restricting_ancestors(&all, req.parent_id)
-        && !v.can_manage(me.created_by)
+    if access::restricting_ancestors(all, me.parent_id)
+        != access::restricting_ancestors(all, req.parent_id)
+        && !acc.viewer.can_manage(me.created_by)
     {
         return Err(AppError::BadRequest(
             "移す前と後で、親ページの下書き・公開範囲の制限が変わります。そういう移動ができるのは、このページを作った人と管理者だけです（見られる人が変わるため）".into(),
         ));
     }
-    move_to(&st.db, id, req.parent_id, req.index).await?;
-    Ok(Json(visible_summaries(&st.db, &v).await?))
+    move_to(&st.db, all, id, req.parent_id, req.index).await?;
+    // 移した後のツリーを返す
+    Ok(Json(acc.reload(&st.db, Scope::Live).await?.visible()))
 }
 
-/// ページを parent_id の子の index 番目（省略時は末尾）へ移す（API と CLI で共用）
+/// ページを parent_id の子の index 番目（省略時は末尾）へ移す（API と CLI で共用）。
+/// all はゴミ箱を除いた全ページ（見えるかどうかの判定は呼ぶ側で済ませておく）
 pub async fn move_to(
     db: &DatabaseConnection,
+    all: &[PageSummary],
     id: i32,
     parent_id: Option<i32>,
     index: Option<usize>,
 ) -> AppResult<()> {
-    let all = all_summaries(db).await?;
     if !all.iter().any(|p| p.id == id) {
         return Err(AppError::NotFound);
     }
     // 子ページは一緒に動くだけで、親との関係は変わらないので、子孫のロックは見ない
-    ensure_unlocked(&all, &[id], id, "移動できません")?;
+    ensure_unlocked(all, &[id], id, "移動できません")?;
     // 自分自身や自分の子孫の下には移動できない（ゴミ箱内のページの下にも移動できない）
     if let Some(pid) = parent_id {
         let parent_of: HashMap<i32, Option<i32>> =
@@ -1354,33 +1279,34 @@ pub async fn delete(
     AuthUser(cu): AuthUser,
     Path(id): Path<i32>,
 ) -> AppResult<Json<Value>> {
-    let v = access::viewer(&st.db, Some(&cu)).await?;
-    let all = all_summaries(&st.db).await?;
-    let hidden = hidden_in(&st.db, &all, &v).await?;
-    if hidden.contains(&id) {
-        return Err(AppError::NotFound);
-    }
+    let acc = Access::load(&st.db, Some(&cu)).await?;
+    acc.ensure_visible(id)?;
     // 見えないページ（他の人の下書きなど）まで一緒にゴミ箱へ入れてしまわないように
-    let pairs: Vec<(i32, Option<i32>)> = all.iter().map(|p| (p.id, p.parent_id)).collect();
-    if subtree_levels(&pairs, id).into_iter().flatten().any(|i| hidden.contains(&i)) {
+    let pairs: Vec<(i32, Option<i32>)> = acc.all().iter().map(|p| (p.id, p.parent_id)).collect();
+    if subtree_levels(&pairs, id).into_iter().flatten().any(|i| acc.hidden().contains(&i)) {
         return Err(AppError::BadRequest(
             "このページの下に、あなたには見えないページ（他の人の下書きなど）があるため、ゴミ箱へ移せません".into(),
         ));
     }
-    let count = trash_page(&st.db, id, cu.user.id).await?;
+    let count = trash_page(&st.db, acc.all(), id, cu.user.id).await?;
     Ok(Json(json!({ "trashed": count })))
 }
 
-/// ページを子孫ごとゴミ箱へ移し、移した件数を返す（API と CLI で共用）
-pub async fn trash_page(db: &DatabaseConnection, id: i32, user_id: i32) -> AppResult<usize> {
-    let all = all_summaries(db).await?;
+/// ページを子孫ごとゴミ箱へ移し、移した件数を返す（API と CLI で共用）。
+/// all はゴミ箱を除いた全ページ（見えるかどうかの判定は呼ぶ側で済ませておく）
+pub async fn trash_page(
+    db: &DatabaseConnection,
+    all: &[PageSummary],
+    id: i32,
+    user_id: i32,
+) -> AppResult<usize> {
     if !all.iter().any(|p| p.id == id) {
         return Err(AppError::NotFound);
     }
     // 既にゴミ箱にある子孫は all に含まれないので、それぞれの削除単位のまま残る
     let pairs: Vec<(i32, Option<i32>)> = all.iter().map(|p| (p.id, p.parent_id)).collect();
     let ids: Vec<i32> = subtree_levels(&pairs, id).into_iter().flatten().collect();
-    ensure_unlocked(&all, &ids, id, "ゴミ箱へ移せません")?;
+    ensure_unlocked(all, &ids, id, "ゴミ箱へ移せません")?;
     let count = ids.len();
     page::Entity::update_many()
         .col_expr(page::Column::DeletedAt, Utc::now().into())
