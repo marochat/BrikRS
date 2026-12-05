@@ -35,6 +35,8 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 # Docker のコンテナ（8081）を相手にするなら：BRIKRS_BACKEND=http://127.0.0.1:8081 npm run dev
 ```
 
+テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせを、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（10秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
+
 ## 初期データ（サンプルページ）
 
 新しく入れた DB（ユーザーもページも無い）の初回起動で、次のページを自動で作る。自由に編集・削除してよい。
