@@ -41,10 +41,10 @@ mod tree;
 
 pub use database::rows;
 pub(crate) use edit::replace_links;
-pub use edit::{CreateReq, PagePatch, apply_patch, backfill_index, create, create_page, update};
+pub use edit::{CreateReq, PagePatch, apply_patch, backfill_index, create, create_page, update, update_page};
 pub use settings::update_settings;
 pub use timeline::{archive, posts, thread, thread_position, timeline_post_ids};
-pub use tree::{delete, move_page, move_to, trash_page};
+pub use tree::{delete, move_checked, move_page, move_to, trash_checked, trash_page};
 
 /// ツリー表示用（本文なし）
 #[derive(Serialize, FromQueryResult, Clone)]

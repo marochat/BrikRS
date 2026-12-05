@@ -262,24 +262,37 @@ pub async fn update(
     Path(id): Path<i32>,
     Json(req): Json<UpdateReq>,
 ) -> AppResult<Json<PageDetail>> {
-    let txn = st.db.begin().await?;
-    let p = find_live_page_for_update(&txn, id).await?;
-    // 行ロックを取った後に、同じトランザクションで判定する
-    let acc = Access::load(&txn, Some(&cu)).await?;
-    acc.ensure_visible(id)?;
-    ensure_editable(&acc.viewer, &p)?;
-    if req.base_version.is_some_and(|v| v != p.version) {
-        let latest = serde_json::to_value(detail(&txn, p).await?).map_err(anyhow::Error::from)?;
-        return Err(AppError::Conflict(latest));
-    }
     let patch = PagePatch {
         title: req.title,
         icon: req.icon,
         content: req.content,
     };
-    let p = apply_patch(&txn, p, patch, cu.user.id, false).await?;
-    txn.commit().await?;
+    let p = update_page(&st.db, &cu.user, id, req.base_version, patch).await?;
     Ok(Json(detail(&st.db, p).await?))
+}
+
+/// タイトル・アイコン・本文を、見ている人の権限と版番号を確かめてから更新する（画面の API と /api/v1/ で共用）。
+/// base_version が今の版と違えば 409（最新の状態を添える）。None なら確かめない
+pub async fn update_page(
+    db: &DatabaseConnection,
+    user: &user::Model,
+    id: i32,
+    base_version: Option<i32>,
+    patch: PagePatch,
+) -> AppResult<page::Model> {
+    let txn = db.begin().await?;
+    let p = find_live_page_for_update(&txn, id).await?;
+    // 行ロックを取った後に、同じトランザクションで判定する
+    let acc = Access::for_user(&txn, user, Scope::Live).await?;
+    acc.ensure_visible(id)?;
+    ensure_editable(&acc.viewer, &p)?;
+    if base_version.is_some_and(|v| v != p.version) {
+        let latest = serde_json::to_value(detail(&txn, p).await?).map_err(anyhow::Error::from)?;
+        return Err(AppError::Conflict(latest));
+    }
+    let p = apply_patch(&txn, p, patch, user.id, false).await?;
+    txn.commit().await?;
+    Ok(p)
 }
 
 /// 検索用テキストが未生成のページ（マイグレーション直後のデータ）について、検索用テキストとリンク表を作る

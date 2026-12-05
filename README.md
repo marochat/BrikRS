@@ -37,7 +37,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 
 編集画面の wasm：`npm run dev` は、先に `npm run wasm`（[frontend/scripts/build-wasm.mjs](frontend/scripts/build-wasm.mjs)）で `backend/crates/brikrs-core-wasm` をビルドし、`frontend/src/wasm/`（Git 管理外）に置く。初めてのときは `rustup target add wasm32-unknown-unknown` と `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る。wasm-bindgen-cli の版は `backend/Cargo.lock` の wasm-bindgen と完全に同じでなければならず、Dockerfile の `WASM_BINDGEN_VERSION` も合わせる（食い違っていれば `npm run wasm` が止まって、入れるべき版を表示する）。`npm run build` を手元で走らせるときも、先に `npm run wasm` が要る（Docker のビルドでは wasm のステージが作る）。wasm は編集画面（Editor）を開いたときだけ読み込み、閲覧者には配らない。Rust 側を変えたら `npm run wasm` で作り直す（版番号が画面と違えばブラウザのコンソールに警告が出る）
 
-テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせを、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（10秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
+テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせ（API トークンの読み取り・書き込み・失効・期限切れも）を、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（20秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
 
 ## 初期データ（サンプルページ）
 
@@ -120,7 +120,28 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
   docker compose exec -T brikrs_app /app/brikrs page move 40 --parent 33   # 別の親の下へ移す（トップの投稿を返信に付け替えるなど。root で最上位）
   docker compose exec -T brikrs_app /app/brikrs page trash 40 --user admin # 子ページ（返信）ごとゴミ箱へ
   ```
-  扱う書式は見出し・段落・リスト・チェックリスト・引用・コード・区切り線・画像（URL のみ）・表・数式（`$$…$$`）・YouTube・Google マップ・X の投稿（URL だけの段落。X の投稿は ID だけを持つカードになり、本文は編集画面の「↻」で取る）と、太字・斜体・取り消し線・インラインコード・リンク・インライン数式（`$…$`）。段落内の改行はそのまま改行になる。今は新規作成だけで、既存ページの上書きはしない
+  扱う書式は見出し・段落・リスト・チェックリスト・引用・コード・区切り線・画像（URL のみ）・表・数式（`$$…$$`）・YouTube・Google マップ・X の投稿（URL だけの段落。X の投稿は ID だけを持つカードになり、本文は編集画面の「↻」で取る）と、太字・斜体・取り消し線・インラインコード・リンク・インライン数式（`$…$`）。段落内の改行はそのまま改行になる。CLI は新規作成だけで、既存ページの上書きは API トークン（下）で行う
+- **API トークンでの投稿・読み出し**（`/api/v1/`）：SSH を使わずに、手元のスクリプトや AI ツールから `brikrs page` と同じことをする（本文は Markdown。変換は CLI と同じ）。トークンは「アカウント」の画面で作る（作るときに現在のパスワードが要る。トークンは作った直後に一度だけ表示し、サーバーには SHA-256 だけを残す）。権限は「読み取り」（GET だけ）か「書き込み」（作成・上書き・移動・ゴミ箱も）で、見られる・書き換えられるページはトークンを作った人と同じ。管理画面の API は使えない。期限（30日・90日・1年・なし）を選べ、使わなくなったら「失効」させる
+  ```sh
+  export BRIKRS=https://wiki.example.org BRIKRS_TOKEN=brk_...
+  auth=(-H "Authorization: Bearer $BRIKRS_TOKEN")
+  curl -s "${auth[@]}" $BRIKRS/api/v1/me                                   # トークンの持ち主と権限
+  curl -s "${auth[@]}" $BRIKRS/api/v1/pages                                # 見えるページの一覧（ツリー順）
+  curl -s "${auth[@]}" $BRIKRS/api/v1/pages/12                             # 1ページ（JSON。本文は markdown、上書き用の version）
+  curl -s "${auth[@]}" "$BRIKRS/api/v1/pages/12?format=markdown"           # front matter 付きの Markdown だけ（brikrs page get と同じ形）
+  curl -s "${auth[@]}" $BRIKRS/api/v1/pages/33/thread?format=markdown      # タイムラインの投稿を、返信の木ごと
+  curl -s "${auth[@]}" "$BRIKRS/api/v1/search?q=キーワード"
+  # 作成（先頭の「# 見出し」がタイトル。title・icon・draft・visibility（public/members/groups）・groups（グループ名の配列）も指定できる）
+  jq -Rs '{markdown: ., parent_id: 5}' note.md | curl -s "${auth[@]}" -H 'Content-Type: application/json' --data-binary @- $BRIKRS/api/v1/pages
+  jq -Rs '{markdown: ., reply_to: 33}' reply.md | curl -s "${auth[@]}" -H 'Content-Type: application/json' --data-binary @- $BRIKRS/api/v1/pages
+  # 上書き（base_version は読んだときの version。その後に誰かが保存していれば 409 になるので、読み直してからやり直す）
+  jq -Rs '{markdown: ., base_version: 7}' page.md | curl -s "${auth[@]}" -X PUT -H 'Content-Type: application/json' --data-binary @- $BRIKRS/api/v1/pages/12
+  curl -s "${auth[@]}" -X POST -H 'Content-Type: application/json' -d '{"parent_id":33}' $BRIKRS/api/v1/pages/40/move   # null で最上位
+  curl -s "${auth[@]}" -X DELETE $BRIKRS/api/v1/pages/40                   # 子ページ（返信）ごとゴミ箱へ
+  ```
+  - 上書きは、画面の編集と同じく版番号で衝突を確かめ、編集履歴に残る（ロック中のページは作った人と管理者だけ）。**Markdown で表せないもの（文字の色・配置・データベースの列の値・埋め込みの細かい設定など）は、上書きすると失われる**。消えたものは編集履歴から戻せる
+  - 失効・期限切れ・間違ったトークンは 401、読み取りトークンでの書き込みは 403、見えないページは 404。トークンごとに1分120回（`API_RATE_LIMIT`）、認証の失敗は IP ごとに15分20回（`API_AUTH_FAIL_LIMIT`）まで
+  - `/api/v1/` は Cookie では使えない（Cookie とトークンを両方付けると 400）。そのため CSRF の対策は要らない。他のサイトのページから送らせることも、CORS を許していないのでできない
 - **定期的な掃除**（6時間ごと。`brikrs maintenance` で手動実行も可）：古いゴミ箱のページ、上限を超えた履歴、どのページ・履歴・スニペットからも使われていない画像（アップロードから24時間以上経ったもの）、期限切れのセッション。日数と件数は `TRASH_RETENTION_DAYS` / `REVISION_KEEP` で変更でき、0 で無効
 
 ## 設計メモ
@@ -153,8 +174,9 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 - パスワード：argon2id。存在しないユーザーでもダミーの検証を行い、応答時間でユーザーの有無が分からないようにする
 - セッション：256bit のランダムなトークンを HttpOnly / SameSite=Lax の Cookie に入れ、DB には SHA-256 だけを保存。有効期限は14日
 - CSRF：変更系のリクエストには `X-CSRF-Token` ヘッダーが必須
+- API トークン（`/api/v1/` だけ）：`brk_` ＋ 256bit のランダム値。DB には SHA-256 だけを保存。作るときに現在のパスワードを求める（Cookie を盗まれても長く使えるトークンを作られないように）。Cookie では `/api/v1/` を使えず、トークンでは Cookie の API（管理画面を含む）を使えない。失効・期限切れ・存在しないトークンは区別せずに 401。パスワードを変えてもトークンは失効しない（スクリプトを止めないため。GitHub などの個人用トークンと同じ扱い）ので、心当たりの無いトークンは「アカウント」の一覧から失効させる
 - ログイン失敗の回数制限：IP 単位とユーザー名単位で、それぞれ15分に10回まで（2段階認証のコードの失敗も数える）
-- 2段階認証（TOTP, RFC 6238）：HMAC-SHA1・6桁・30秒、時計のずれは前後30秒まで許容。同じ区間のコードは一度しか通らない（最後に使った区間を記録）。パスワードが通った後のコード待ちは5分・5回まで。リカバリーコードは SHA-256 だけを保存し、条件付きの UPDATE で消費するので同時に二重使用できない。有効にしたときは他の端末のセッションを無効にする。秘密鍵は DB に平文で入る（パスワードハッシュと同じく DB のバックアップの扱いに注意）
+- 2段階認証（TOTP, RFC 6238）：HMAC-SHA1・6桁・30秒、時計のずれは前後30秒まで許容。同じ区間のコードは一度しか通らない（最後に使った区間を記録）。パスワードが通った後のコード待ちは5分・5回まで。リカバリーコードは SHA-256 だけを保存し、条件付きの UPDATE で消費するので同時に二重使用できない。有効にするときは現在のパスワードも求め、他の端末のセッションを無効にする。秘密鍵は DB に平文で入る（パスワードハッシュと同じく DB のバックアップの扱いに注意）
 - XSS：本文は BlockNote の JSON として保存し、表示は BlockNote か自前の `BlockView`（React の要素として組み立てる）が行う（生の HTML は解釈しない）。保存時に `href` / `url` / `src` を検査し、`http(s)`・`mailto`・相対パス以外は空にする。`BlockView` も表示時に同じ検査をし、色は決まった色名のクラスにだけ変換する
 - アップロード：形式は拡張子ではなくファイル先頭のバイト列で判定する。SVG は拒否。保存名はランダム（128bit）で、置き場所は静的ファイルとは別のディレクトリ。`nosniff` を付けて配信する
 - SSRF（Web ブックマーク・Gist・X の投稿の取得）：http(s) の 80・443 番だけ。名前解決した IP がすべてグローバルなアドレスであることを確かめ、リダイレクトの行き先ごとに同じ検査をする。システムのプロキシは使わない。さらに、このサーバー自身のグローバル IP（`OGP_DENY_IPS`、未設定なら `PUBLIC_URL` のホスト）にも接続しない。コンテナから自分のグローバル IP へつなぐと、リバースプロキシには Docker の内部 IP からの接続として届くため、プロキシに「内部 IP なら許可」の設定があるとそこを覗けてしまう。`PUBLIC_URL` が CDN の後ろにあるときは、`OGP_DENY_IPS` にサーバーの IP を直接書く（CDN の IP を拒否すると、同じ CDN の他のサイトが取れなくなる）
@@ -211,6 +233,8 @@ deploy/                      サーバー用 compose のひな形、イメージ
 backend/src/
   main.rs                    CLI（serve / migrate / maintenance / seed / create-user / reset-totp / page / healthcheck）、ルーター
   cli.rs                     brikrs page（投稿・読み出し）
+  pagemd.rs                  ページと Markdown の受け渡し（CLI と /api/v1/ で共用）
+  apitoken.rs                API トークンでの認証（/api/v1/ だけ）
   access.rs                  公開範囲（誰がどのページを見られるか）の判定
   auth.rs                    パスワード、セッション、CSRF、回数制限
   totp.rs                    2段階認証のコード計算、QR コード、リカバリーコード
@@ -218,7 +242,8 @@ backend/src/
   seed.rs                    初期データ（サンプルページ）。画像は backend/seed/
   public.rs                  Atom フィードと、OGP を差し込んだ HTML
   entity/, migration/        SeaORM のエンティティとマイグレーション
-  api/                       pages/（作成・編集、設定、タイムライン、移動など）, revisions, trash, search, uploads, session, users
+  api/                       pages/（作成・編集、設定、タイムライン、移動など）, revisions, trash, search, uploads, session, users,
+                             tokens（トークンの作成・失効）, v1（トークンで使う API）
 backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（サーバーとブラウザの wasm で共有する予定）
   sanitize.rs, plaintext.rs  ブロック JSON の URL 検査、検索用テキストの抽出
   refs.rs, markdown.rs       本文からの参照（ページリンク・画像）の抽出、Markdown ⇔ ブロック JSON の変換
@@ -226,7 +251,7 @@ backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（
   （testdata/urls.json）     URL の判定の例（cargo test と frontend の npm test が読む）
   youtube.rs, gmaps.rs, tweet.rs  埋め込みの URL の解析と値の検査
 backend/crates/brikrs-core-wasm/  brikrs-core を編集画面から呼ぶための wasm の薄いラッパー（wasm-bindgen）
-backend/tests/               閲覧権限の結合テスト（MariaDB が要る）
+backend/tests/               閲覧権限・API トークンの結合テスト（MariaDB が要る）
 frontend/src/
   api.ts, router.ts, App.tsx
   coreWasm.ts                wasm（brikrs-core）の読み込み（useCore）。wasm/ は npm run wasm で作る（Git 管理外）

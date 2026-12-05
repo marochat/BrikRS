@@ -119,6 +119,8 @@ pub async fn setup(AuthUser(cu): AuthUser) -> AppResult<Json<Value>> {
 pub struct EnableReq {
     secret: String,
     code: String,
+    /// 現在のパスワード（ログインの Cookie を盗んだ人が、勝手に有効にして本人を締め出さないように）
+    password: String,
 }
 
 pub async fn enable(
@@ -132,6 +134,16 @@ pub async fn enable(
     if req.secret.len() != 32 {
         return Err(AppError::BadRequest("秘密鍵の形式が不正です".into()));
     }
+    // パスワードの当て推量は、ログインと同じ回数制限に数える
+    let keys = [format!("totp-password:{}", cu.user.id)];
+    if st.limiter.is_blocked(&keys) {
+        return Err(AppError::TooManyRequests);
+    }
+    if !auth::verify_password(req.password, cu.user.password_hash.clone()).await {
+        st.limiter.record_failure(&keys);
+        return Err(AppError::BadRequest("パスワードが違います".into()));
+    }
+    st.limiter.reset(&keys);
     let Some(step) = totp::verify(&req.secret, &req.code, Utc::now().timestamp(), None) else {
         return Err(AppError::BadRequest(
             "確認コードが違います。認証アプリに表示されている6桁を入力してください（端末の時刻がずれていないかも確認してください）".into(),

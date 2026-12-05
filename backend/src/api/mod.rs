@@ -14,16 +14,18 @@ mod groups;
 pub(crate) mod interactions;
 pub(crate) mod pages;
 mod revisions;
-mod search;
+pub(crate) mod search;
 pub(crate) mod monitor;
 mod session;
 pub(crate) mod site;
 mod snippets;
+mod tokens;
 mod tweet;
 pub(crate) mod totp;
 pub(crate) mod trash;
 pub(crate) mod uploads;
 mod users;
+mod v1;
 
 pub use pages::backfill_index;
 pub use users::{create_user, find_user};
@@ -52,6 +54,9 @@ pub fn router() -> Router<AppState> {
         .route("/me/totp/disable", post(totp::disable))
         .route("/me/totp/recovery-codes", post(totp::regenerate_recovery))
         .route("/logout", post(session::logout))
+        .route("/me/tokens", get(tokens::list).post(tokens::create))
+        .route("/me/tokens/{id}", axum::routing::delete(tokens::revoke))
+        .nest("/v1", v1_router())
         .route("/pages", get(pages::list).post(pages::create))
         .route(
             "/pages/{id}",
@@ -104,6 +109,17 @@ pub fn router() -> Router<AppState> {
         .route("/users/{id}", put(users::update).delete(users::delete))
         .route("/groups", get(groups::list).post(groups::create))
         .route("/groups/{id}", put(groups::update).delete(groups::delete))
+}
+
+/// API トークンで使う API（v1.rs）。Cookie では使えない
+fn v1_router() -> Router<AppState> {
+    Router::new()
+        .route("/me", get(v1::me))
+        .route("/pages", get(v1::list).post(v1::create))
+        .route("/pages/{id}", get(v1::get_page).put(v1::update).delete(v1::trash))
+        .route("/pages/{id}/thread", get(v1::thread))
+        .route("/pages/{id}/move", post(v1::move_page))
+        .route("/search", get(v1::search))
 }
 
 #[derive(Serialize)]

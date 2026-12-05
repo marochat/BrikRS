@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::json;
@@ -9,6 +9,8 @@ use serde_json::json;
 pub enum AppError {
     BadRequest(String),
     Unauthorized,
+    /// API トークンが無い・正しくない・失効した・期限切れ（どれかは知らせない）
+    InvalidToken,
     Forbidden,
     NotFound,
     TooManyRequests,
@@ -24,6 +26,10 @@ impl IntoResponse for AppError {
         let (status, msg) = match self {
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "ログインが必要です".into()),
+            AppError::InvalidToken => {
+                let body = json!({ "error": "API トークンが無いか、使えません（失効・期限切れを含む）" });
+                return (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Bearer")], Json(body)).into_response();
+            }
             AppError::Forbidden => (StatusCode::FORBIDDEN, "権限がありません".into()),
             AppError::NotFound => (StatusCode::NOT_FOUND, "見つかりません".into()),
             AppError::TooManyRequests => (

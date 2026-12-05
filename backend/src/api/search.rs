@@ -8,7 +8,8 @@ use axum::{
     extract::{Query, State},
 };
 use sea_orm::{
-    ColumnTrait, Condition, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 
@@ -85,19 +86,23 @@ pub async fn search(
     MaybeUser(cu): MaybeUser,
     Query(q): Query<SearchQuery>,
 ) -> AppResult<Json<Vec<Hit>>> {
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    Ok(Json(hits(&st.db, &acc, &q.q).await?))
+}
+
+/// 見ている人に見えるページから探す（画面の API と /api/v1/ で共用）
+pub async fn hits(db: &DatabaseConnection, acc: &Access, q: &str) -> AppResult<Vec<Hit>> {
     let terms: Vec<String> = q
-        .q
         .split_whitespace()
         .take(MAX_TERMS)
         .map(|t| t.chars().take(100).collect())
         .collect();
     if terms.is_empty() {
-        return Ok(Json(vec![]));
+        return Ok(vec![]);
     }
     // すべての語を含むページ（語ごとにタイトルか本文のどちらかに含まれればよい）
     let mut cond = Condition::all().add(page::Column::DeletedAt.is_null());
     // 見えないページ（下書き・公開範囲の外と、その子孫）を出さない
-    let acc = Access::load(&st.db, cu.as_ref()).await?;
     let hidden = acc.hidden();
     if !hidden.is_empty() {
         cond = cond.add(page::Column::Id.is_not_in(hidden.iter().copied()));
@@ -122,18 +127,17 @@ pub async fn search(
         .order_by_desc(page::Column::UpdatedAt)
         .limit(MAX_RESULTS)
         .into_model::<Row>()
-        .all(&st.db)
+        .all(db)
         .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| Hit {
-                snippet: snippet(r.search_text.as_deref().unwrap_or(""), &terms),
-                id: r.id,
-                title: r.title,
-                icon: r.icon,
-            })
-            .collect(),
-    ))
+    Ok(rows
+        .into_iter()
+        .map(|r| Hit {
+            snippet: snippet(r.search_text.as_deref().unwrap_or(""), &terms),
+            id: r.id,
+            title: r.title,
+            icon: r.icon,
+        })
+        .collect())
 }
 
 #[cfg(test)]

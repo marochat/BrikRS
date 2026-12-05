@@ -14,6 +14,7 @@ mod m20261030_000002_snippets;
 mod m20261125_000001_guest_interactions;
 mod m20261125_000002_visibility;
 mod m20261127_000001_lock;
+mod m20261205_000001_api_tokens;
 
 pub struct Migrator;
 
@@ -35,6 +36,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261125_000001_guest_interactions::Migration),
             Box::new(m20261125_000002_visibility::Migration),
             Box::new(m20261127_000001_lock::Migration),
+            Box::new(m20261205_000001_api_tokens::Migration),
         ]
     }
 }

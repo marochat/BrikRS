@@ -349,6 +349,18 @@ function applySession(s: Session): User | null {
   return s.user
 }
 
+/** API トークン（/api/v1/ 用）。トークンそのものは作ったときに一度だけ返る */
+export type ApiTokenScope = 'read' | 'write'
+export type ApiToken = {
+  id: number
+  name: string
+  scope: ApiTokenScope
+  created_at: string
+  last_used_at: string | null
+  expires_at: string | null
+  revoked_at: string | null
+}
+
 export const api = {
   me: async () => applySession(await request<Session>('GET', '/me')),
   /** 2段階認証が有効なユーザーなら { mfaToken } が返り、loginTotp で続ける */
@@ -361,8 +373,8 @@ export const api = {
     applySession(await request<Session>('POST', '/login/totp', { mfa_token, code })),
   totpStatus: () => request<{ enabled: boolean; recovery_codes_left: number }>('GET', '/me/totp'),
   totpSetup: () => request<TotpSetup>('POST', '/me/totp/setup'),
-  totpEnable: (secret: string, code: string) =>
-    request<{ recovery_codes: string[] }>('POST', '/me/totp/enable', { secret, code }),
+  totpEnable: (secret: string, code: string, password: string) =>
+    request<{ recovery_codes: string[] }>('POST', '/me/totp/enable', { secret, code, password }),
   totpDisable: (password: string, code: string) => request('POST', '/me/totp/disable', { password, code }),
   totpRegenerate: (code: string) => request<{ recovery_codes: string[] }>('POST', '/me/totp/recovery-codes', { code }),
   logout: async () => {
@@ -372,6 +384,11 @@ export const api = {
   setTheme: (theme: ThemePref) => request<User>('PUT', '/me/theme', { theme }),
   changePassword: (current_password: string, new_password: string) =>
     request('POST', '/me/password', { current_password, new_password }),
+
+  apiTokens: () => request<ApiToken[]>('GET', '/me/tokens'),
+  createApiToken: (req: { name: string; scope: ApiTokenScope; expires_days: number | null; password: string }) =>
+    request<ApiToken & { token: string }>('POST', '/me/tokens', req),
+  revokeApiToken: (id: number) => request<ApiToken>('DELETE', `/me/tokens/${id}`),
 
   site: () => request<SiteSettings>('GET', '/site'),
   updateSite: (s: SiteSettings) => request<SiteSettings>('PUT', '/site', s),

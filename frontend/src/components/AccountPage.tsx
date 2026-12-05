@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { api, getServerVersion } from '../api'
 import { useApp } from '../AppContext'
 import ThemeSettings from './ThemeSettings'
 import TotpSettings from './TotpSettings'
 import { APP_VERSION } from '../version'
+
+// ログインしている人しか使わないので、閲覧者の JS に入れない
+const ApiTokens = lazy(() => import('./ApiTokens'))
 
 export default function AccountPage() {
   const { me } = useApp()
@@ -20,7 +23,7 @@ export default function AccountPage() {
     }
     try {
       await api.changePassword(current, next)
-      setMsg({ ok: true, text: 'パスワードを変更しました（他の端末はログアウトされます）' })
+      setMsg({ ok: true, text: 'パスワードを変更しました（他の端末はログアウトされます。API トークンはそのまま使えます）' })
       setCurrent('')
       setNext('')
       setConfirmPw('')
@@ -40,6 +43,9 @@ export default function AccountPage() {
       <VersionNotice />
       <ThemeSettings />
       <TotpSettings />
+      <Suspense fallback={null}>
+        <ApiTokens />
+      </Suspense>
       <form className="card shadow-sm" onSubmit={submit}>
         <div className="card-header brand-font">パスワード変更</div>
         <div className="card-body vstack gap-3">

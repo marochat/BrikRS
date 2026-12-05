@@ -130,11 +130,18 @@ struct Client {
     base: String,
     cookie: Option<String>,
     csrf: Option<String>,
+    /// API トークン（/api/v1/ 用）
+    bearer: Option<String>,
 }
 
 impl Client {
     fn new(base: &str) -> Self {
-        Self { http: reqwest::Client::new(), base: base.into(), cookie: None, csrf: None }
+        Self { http: reqwest::Client::new(), base: base.into(), cookie: None, csrf: None, bearer: None }
+    }
+
+    /// API トークンだけを持つクライアント（Cookie なし）
+    fn token(base: &str, token: &str) -> Self {
+        Self { bearer: Some(token.into()), ..Self::new(base) }
     }
 
     async fn login(base: &str, user: &str) -> Self {
@@ -170,6 +177,9 @@ impl Client {
         }
         if let Some(t) = &self.csrf {
             rq = rq.header("x-csrf-token", t);
+        }
+        if let Some(t) = &self.bearer {
+            rq = rq.header(header::AUTHORIZATION, format!("Bearer {t}"));
         }
         if let Some(b) = body {
             rq = rq.header(header::CONTENT_TYPE, "application/json").body(b.to_string());
@@ -276,6 +286,9 @@ impl Env {
             .env("SEED_SAMPLES", "false")
             .env("SITE_NAME", "BrikRS")
             .env("RUST_LOG", "warn")
+            // トークンの回数制限に、テストの要求が引っかからないように
+            .env("API_RATE_LIMIT", "1000000")
+            .env("API_AUTH_FAIL_LIMIT", "1000000")
             .env_remove("PUBLIC_URL")
             .env_remove("COMMENT_NOTIFY_TO");
         c
@@ -593,6 +606,195 @@ async fn check_reads(w: &World, fx: &Fixtures, rep: &mut Report) {
     }
 }
 
+// ---------- API トークン（/api/v1/） ----------
+
+/// トークンを作る（Cookie でログインした人が、自分のパスワードを添えて）
+async fn make_token(w: &World, r: Role, scope: &str) -> (i32, String) {
+    let v = w
+        .c(r)
+        .ok(Method::POST, "/api/me/tokens", json!({ "name": format!("{r:?} {scope}"), "scope": scope, "password": PASSWORD }))
+        .await;
+    (v["id"].as_i64().unwrap() as i32, v["token"].as_str().unwrap().to_string())
+}
+
+/// 読み取りトークン・書き込みトークンで見える範囲は、Cookie のときと同じ。失効・期限切れは 401、読み取りトークンの書き込みは 403
+async fn check_tokens(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
+    let trashed: HashSet<usize> = [fx.idx("tr"), fx.idx("tr_child")].into();
+    let users = [Role::Outsider, Role::Insider, Role::Owner, Role::Admin];
+    for r in users {
+        for scope in ["read", "write"] {
+            let (_, tok) = make_token(w, r, scope).await;
+            let c = Client::token(&w.base, &tok);
+            let tag = |what: &str| format!("{r:?} {scope}トークン {what}");
+            let (st, me) = c.get("/api/v1/me").await;
+            rep.eq(tag("me"), (st, me["username"].as_str()), (200, r.user()));
+            let (_, list) = c.get("/api/v1/pages").await;
+            let list = ids_in(&list);
+            for (i, f) in fx.0.iter().enumerate() {
+                let lv = fx.visible(i, r) && !trashed.contains(&i);
+                let tag = |what: &str| format!("{r:?} {scope}トークン {what} {}", f.key);
+                rep.eq(tag("一覧"), list.contains(&f.id), lv);
+                let (st, v) = c.get(&format!("/api/v1/pages/{}", f.id)).await;
+                rep.eq(tag("取得"), st, if lv { 200 } else { 404 });
+                if st == 200 {
+                    rep.eq(tag("取得した本文に目印"), v["markdown"].as_str().is_some_and(|m| m.contains(&format!("mk{}x", f.key))), true);
+                }
+                let (_, hits) = c.get(&format!("/api/v1/search?q=mk{}x", f.key)).await;
+                rep.eq(tag("検索"), ids_in(&hits).contains(&f.id), lv);
+                if fx.in_timeline(i) {
+                    let (st, v) = c.get(&format!("/api/v1/pages/{}/thread", f.id)).await;
+                    rep.eq(tag("スレッド"), st, if lv { 200 } else { 404 });
+                    // スレッドに、見えない返信が混ざらない
+                    if st == 200 {
+                        let md = v["markdown"].as_str().unwrap_or("");
+                        for (j, g) in fx.0.iter().enumerate() {
+                            if fx.in_timeline(j) && md.contains(&format!("mk{}x", g.key)) {
+                                rep.eq(format!("{r:?} {scope}トークン スレッド {} に {}", f.key, g.key), fx.visible(j, r), true);
+                            }
+                        }
+                    }
+                }
+                // 子ページの作成（読み取りトークンは 403。見えない親の下には作れない）
+                if !trashed.contains(&i) {
+                    let (st, _) = c
+                        .req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "# child\n\nbody", "parent_id": f.id })))
+                        .await;
+                    let want = if scope == "read" { 403 } else if lv { 201 } else { 404 };
+                    rep.eq(tag("子ページの作成"), st, want);
+                }
+            }
+            // トークンでは、Cookie の API（管理画面を含む）は使えない
+            let (st, v) = c.get("/api/me").await;
+            rep.eq(tag("Cookie の API（/api/me）はログインしていない扱い"), (st, v["user"].is_null()), (200, true));
+            let (st, _) = c.get("/api/users").await;
+            rep.eq(tag("管理画面の API（/api/users）"), st, 401);
+            let (st, _) = c.get("/api/me/tokens").await;
+            rep.eq(tag("トークンの一覧（Cookie の API）"), st, 401);
+        }
+    }
+
+    // 使えないトークン
+    let (revoked_id, revoked) = make_token(w, Role::Owner, "write").await;
+    w.c(Role::Owner).ok(Method::DELETE, &format!("/api/me/tokens/{revoked_id}"), json!(null)).await;
+    let (expired_id, expired) = make_token(w, Role::Owner, "write").await;
+    let db = Database::connect(env.app_db_url()).await.unwrap();
+    db.execute_unprepared(&format!("UPDATE api_tokens SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE id = {expired_id}"))
+        .await
+        .unwrap();
+    let bad = format!("brk_{}", "0".repeat(64));
+    for (what, tok) in [("失効したトークン", revoked.as_str()), ("期限切れのトークン", expired.as_str()), ("無いトークン", bad.as_str())] {
+        let c = Client::token(&w.base, tok);
+        for (m, path) in [(Method::GET, "/api/v1/me"), (Method::GET, "/api/v1/pages"), (Method::POST, "/api/v1/pages")] {
+            let body = (m == Method::POST).then(|| json!({ "markdown": "x" }));
+            let (st, _) = c.req(m.clone(), path, body).await;
+            rep.eq(format!("{what} {m} {path}"), st, 401);
+        }
+    }
+    let (st, _) = w.c(Role::Guest).get("/api/v1/me").await;
+    rep.eq("トークンなしで /api/v1/".into(), st, 401);
+    // Cookie では /api/v1/ を使えない（CSRF の対策をしない入口なので、Cookie が付いていれば断る）
+    let (st, _) = w.c(Role::Owner).req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "x" }))).await;
+    rep.eq("Cookie だけで /api/v1/ に書き込む".into(), st, 400);
+    // Cookie とトークンを両方付けると断る
+    let (_, tok) = make_token(w, Role::Owner, "write").await;
+    let mut both = Client::login(&w.base, "alice").await;
+    both.bearer = Some(tok);
+    let (st, _) = both.get("/api/v1/me").await;
+    rep.eq("Cookie とトークンを両方付ける".into(), st, 400);
+
+    // トークンを作る・失効させる
+    let (st, _) = w.c(Role::Guest).req(Method::POST, "/api/me/tokens", Some(json!({ "name": "x", "scope": "read", "password": PASSWORD }))).await;
+    rep.eq("ゲストがトークンを作る".into(), st, 401);
+    let (st, _) = w.c(Role::Owner).req(Method::POST, "/api/me/tokens", Some(json!({ "name": "x", "scope": "read", "password": "wrong-password" }))).await;
+    rep.eq("パスワードを間違えてトークンを作る".into(), st, 400);
+    let (st, _) = w.c(Role::Owner).req(Method::POST, "/api/me/tokens", Some(json!({ "name": "x", "scope": "admin", "password": PASSWORD }))).await;
+    rep.eq("read・write 以外のトークンを作る".into(), st, 400);
+    let (other_id, _) = make_token(w, Role::Owner, "read").await;
+    let (st, _) = w.c(Role::Outsider).req(Method::DELETE, &format!("/api/me/tokens/{other_id}"), None).await;
+    rep.eq("他の人のトークンを失効させる".into(), st, 404);
+    let (_, list) = w.c(Role::Outsider).get("/api/me/tokens").await;
+    rep.eq("トークンの一覧に他の人のものが出ない".into(), ids_in(&list).contains(&other_id), false);
+}
+
+/// トークンでの書き込み（上書き・移動・ゴミ箱）は、Cookie のときと同じ判定
+async fn check_token_writes(w: &World, rep: &mut Report) {
+    let owner = Role::Owner;
+    let users = [Role::Outsider, Role::Insider, Role::Owner, Role::Admin];
+    let mut tokens = vec![];
+    for r in users {
+        tokens.push((r, Client::token(&w.base, &make_token(w, r, "write").await.1), Client::token(&w.base, &make_token(w, r, "read").await.1)));
+    }
+    let admin_ro = Client::token(&w.base, &make_token(w, Role::Admin, "read").await.1);
+    let admin_ro = &admin_ro;
+    for (vis, locked) in [(Vis::Public, false), (Vis::Members, false), (Vis::Group, false), (Vis::Draft, false), (Vis::Public, true)] {
+        let restricted = vis != Vis::Public;
+        let make = || async move {
+            let id = w.fresh(owner, vis, None).await;
+            if locked {
+                w.c(owner).ok(Method::PUT, &format!("/api/pages/{id}/settings"), json!({ "is_locked": true })).await;
+            }
+            id
+        };
+        for (r, c, ro) in &tokens {
+            let r = *r;
+            let v = sees_own(r, vis, owner);
+            let tag = |what: &str| format!("{r:?} トークン {what} {vis:?}{}", if locked { " ロック" } else { "" });
+            let gate = |ok: u16| if !v { 404 } else { ok };
+
+            // 上書き：base_version が必須。違えば 409
+            let id = make().await;
+            let (_, page) = w.c(Role::Admin).get(&format!("/api/pages/{id}")).await;
+            let ver = page["version"].as_i64().unwrap();
+            let (st, _) = c.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き" }))).await;
+            rep.eq(tag("base_version なしの上書き"), st, 400);
+            let (st, _) = ro.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き", "base_version": ver }))).await;
+            rep.eq(tag("読み取りトークンで上書き"), st, 403);
+            let (st, _) = c.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き", "base_version": ver + 1 }))).await;
+            rep.eq(tag("古くない版で上書き"), st, gate(if locked && !r.manages(owner) { 400 } else { 409 }));
+            let (st, _) = c.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き", "base_version": ver }))).await;
+            rep.eq(tag("上書き"), st, gate(if locked && !r.manages(owner) { 400 } else { 200 }));
+            if st == 200 {
+                let (_, d) = admin_ro.get(&format!("/api/v1/pages/{id}")).await;
+                rep.eq(tag("上書きした本文"), d["markdown"].as_str(), Some("上書き\n"));
+                let (st, _) = c.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "もう一度", "base_version": ver }))).await;
+                rep.eq(tag("同じ版でもう一度上書き"), st, 409);
+            }
+
+            let id = make().await;
+            let (st, _) = ro.req(Method::DELETE, &format!("/api/v1/pages/{id}"), None).await;
+            rep.eq(tag("読み取りトークンでゴミ箱へ"), st, 403);
+            let (st, _) = c.req(Method::DELETE, &format!("/api/v1/pages/{id}"), None).await;
+            rep.eq(tag("ゴミ箱へ"), st, gate(if locked { 400 } else { 200 }));
+
+            let target = make().await;
+            let moving = w.fresh(owner, Vis::Public, None).await;
+            let (st, _) = ro.req(Method::POST, &format!("/api/v1/pages/{moving}/move"), Some(json!({ "parent_id": target }))).await;
+            rep.eq(tag("読み取りトークンで移動"), st, 403);
+            let (st, _) = c.req(Method::POST, &format!("/api/v1/pages/{moving}/move"), Some(json!({ "parent_id": target }))).await;
+            rep.eq(tag("ページをこの下へ移す"), st, gate(if restricted && !r.manages(owner) { 400 } else { 200 }));
+        }
+    }
+
+    // 返信：タイムラインの投稿への返信は作れる。投稿でないページへの reply_to は 400
+    let admin = &tokens.iter().find(|(r, _, _)| *r == Role::Admin).unwrap().1;
+    let tl = w.create(Role::Admin, "tl2", Vis::Public, None, "timeline", World::content("tl2", None)).await;
+    let post = w.fresh(Role::Owner, Vis::Public, Some(tl)).await;
+    let (st, v) = admin.req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "返信", "reply_to": post }))).await;
+    rep.eq("トークンで返信".into(), st, 201);
+    if let Some(id) = v["id"].as_i64() {
+        let (_, d) = admin.get(&format!("/api/v1/pages/{id}")).await;
+        rep.eq("返信の親".into(), d["parent_id"].as_i64(), Some(post as i64));
+    }
+    let (st, md) = admin.raw(Method::GET, &format!("/api/v1/pages/{post}?format=markdown"), None).await;
+    rep.eq("?format=markdown は front matter 付き".into(), (st, md.starts_with("---\nid: ") && md.contains("\nversion: ")), (200, true));
+    let (st, md) = admin.raw(Method::GET, &format!("/api/v1/pages/{post}/thread?format=markdown"), None).await;
+    rep.eq("スレッドの ?format=markdown".into(), (st, md.contains(&format!("#{post} "))), (200, true));
+    let (st, _) = admin.req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "返信", "reply_to": tl }))).await;
+    rep.eq("タイムラインそのものへの reply_to".into(), st, 400);
+    let (st, _) = admin.req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "", "title": "" }))).await;
+    rep.eq("タイトルも本文も無いページ".into(), st, 400);
+}
+
 // ---------- 書き込み ----------
 
 async fn check_writes(w: &World, rep: &mut Report) {
@@ -733,7 +935,9 @@ async fn access_matrix() {
     let fx = build_tree(&w).await;
     let mut rep = Report::default();
     check_reads(&w, &fx, &mut rep).await;
+    check_tokens(&env, &w, &fx, &mut rep).await;
     check_writes(&w, &mut rep).await;
+    check_token_writes(&w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

@@ -12,7 +12,7 @@ use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFi
 use crate::{
     api::pages::{self, PageSummary},
     auth::CurrentUser,
-    entity::{page_group, user_group, user_group_member},
+    entity::{page_group, user, user_group, user_group_member},
     error::{AppError, AppResult},
 };
 
@@ -84,13 +84,15 @@ impl Viewer {
 
 /// ログインしている人の所属グループを読み込んで Viewer にする（ハンドラーからは Access::load を使う）
 async fn viewer(db: &impl ConnectionTrait, cu: Option<&CurrentUser>) -> AppResult<Viewer> {
-    let Some(cu) = cu else { return Ok(Viewer::Guest) };
-    let groups = if cu.user.is_admin {
-        HashSet::new()
-    } else {
-        user_groups_of(db, cu.user.id).await?
-    };
-    Ok(Viewer::User { id: cu.user.id, is_admin: cu.user.is_admin, groups })
+    match cu {
+        Some(cu) => user_viewer(db, &cu.user).await,
+        None => Ok(Viewer::Guest),
+    }
+}
+
+async fn user_viewer(db: &impl ConnectionTrait, u: &user::Model) -> AppResult<Viewer> {
+    let groups = if u.is_admin { HashSet::new() } else { user_groups_of(db, u.id).await? };
+    Ok(Viewer::User { id: u.id, is_admin: u.is_admin, groups })
 }
 
 /// どの範囲のページを読み込んだか
@@ -123,6 +125,11 @@ impl Access {
     /// ゴミ箱のページも含めた判定（ゴミ箱の一覧・復元・完全な削除、削除したページの版を見るとき）
     pub async fn load_with_trash(db: &impl ConnectionTrait, cu: Option<&CurrentUser>) -> AppResult<Self> {
         Self::for_viewer(db, viewer(db, cu).await?, Scope::WithTrash).await
+    }
+
+    /// API トークンで認証した人の判定（Cookie のセッションが無い要求）
+    pub async fn for_user(db: &impl ConnectionTrait, u: &user::Model, scope: Scope) -> AppResult<Self> {
+        Self::for_viewer(db, user_viewer(db, u).await?, scope).await
     }
 
     /// ゲストとしての判定（フィード・OGP・ゲストコメントは、ログインしていても常にこれ）

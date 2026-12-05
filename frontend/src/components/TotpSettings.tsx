@@ -54,7 +54,7 @@ export default function TotpSettings() {
   const enable = (e: React.FormEvent) => {
     e.preventDefault()
     run(async () => {
-      const r = await api.totpEnable(setup!.secret, code)
+      const r = await api.totpEnable(setup!.secret, code, password)
       setRecovery(r.recovery_codes)
       setSetup(null)
       reset()
@@ -135,11 +135,21 @@ export default function TotpSettings() {
               <p className="muted">アプリで「キーを入力」を選び、次のキーを入力してください（時間ベース）。</p>
               <code className="totp-secret">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</code>
             </details>
-            <p className="small">2. アプリに表示された6桁のコードを入力してください。</p>
+            <p className="small">2. アプリに表示された6桁のコードと、現在のパスワードを入力してください。</p>
             {codeInput}
+            <label className="form-label mb-0">
+              パスワード
+              <input
+                className="form-control mt-1"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+            </label>
             {error && <p className="error">{error}</p>}
             <div className="button-row">
-              <button type="submit" className="btn btn-primary" disabled={busy || !code.trim()}>
+              <button type="submit" className="btn btn-primary" disabled={busy || !code.trim() || !password}>
                 有効にする
               </button>
               <button type="button" className="btn btn-outline-secondary" onClick={() => (setSetup(null), reset())}>

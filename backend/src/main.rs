@@ -17,6 +17,7 @@ use tower_http::{
 };
 
 mod access;
+mod apitoken;
 // DB に依存しない処理（crates/brikrs-core）。crate::sanitize などの名前で使えるようにしておく
 use brikrs_core::{markdown, plaintext, refs, sanitize, tweet};
 mod api;
@@ -30,6 +31,7 @@ mod migration;
 mod mail;
 mod maintenance;
 mod ogp;
+mod pagemd;
 mod public;
 mod seed;
 mod totp;

@@ -39,8 +39,21 @@ pub async fn move_page(
     Json(req): Json<MoveReq>,
 ) -> AppResult<Json<Vec<PageSummary>>> {
     let acc = Access::load(&st.db, Some(&cu)).await?;
+    move_checked(&st.db, &acc, id, req.parent_id, req.index).await?;
+    // 移した後のツリーを返す
+    Ok(Json(acc.reload(&st.db, Scope::Live).await?.visible()))
+}
+
+/// 見ている人の権限を確かめてから移す（画面の API と /api/v1/ で共用）
+pub async fn move_checked(
+    db: &DatabaseConnection,
+    acc: &Access,
+    id: i32,
+    parent_id: Option<i32>,
+    index: Option<usize>,
+) -> AppResult<()> {
     acc.ensure_visible(id)?;
-    if let Some(pid) = req.parent_id {
+    if let Some(pid) = parent_id {
         acc.ensure_visible(pid)?;
     }
     let all = acc.all();
@@ -49,16 +62,14 @@ pub async fn move_page(
     // ページを自分の下書きの下へ入れると、作った人も見られなくなる）。それを決められるのは作った人と管理者。
     // 同じ制限の中での付け替え（同じグループのページの下どうし）は誰でもできる
     if access::restricting_ancestors(all, me.parent_id)
-        != access::restricting_ancestors(all, req.parent_id)
+        != access::restricting_ancestors(all, parent_id)
         && !acc.viewer.can_manage(me.created_by)
     {
         return Err(AppError::BadRequest(
             "移す前と後で、親ページの下書き・公開範囲の制限が変わります。そういう移動ができるのは、このページを作った人と管理者だけです（見られる人が変わるため）".into(),
         ));
     }
-    move_to(&st.db, all, id, req.parent_id, req.index).await?;
-    // 移した後のツリーを返す
-    Ok(Json(acc.reload(&st.db, Scope::Live).await?.visible()))
+    move_to(db, all, id, parent_id, index).await
 }
 
 /// ページを parent_id の子の index 番目（省略時は末尾）へ移す（API と CLI で共用）。
@@ -120,6 +131,13 @@ pub async fn delete(
     Path(id): Path<i32>,
 ) -> AppResult<Json<Value>> {
     let acc = Access::load(&st.db, Some(&cu)).await?;
+    let count = trash_checked(&st.db, &acc, id).await?;
+    Ok(Json(json!({ "trashed": count })))
+}
+
+/// 見ている人の権限を確かめてからゴミ箱へ移す（画面の API と /api/v1/ で共用）
+pub async fn trash_checked(db: &DatabaseConnection, acc: &Access, id: i32) -> AppResult<usize> {
+    let user_id = acc.viewer.user_id().ok_or(AppError::Unauthorized)?;
     acc.ensure_visible(id)?;
     // 見えないページ（他の人の下書きなど）まで一緒にゴミ箱へ入れてしまわないように
     let pairs: Vec<(i32, Option<i32>)> = acc.all().iter().map(|p| (p.id, p.parent_id)).collect();
@@ -128,8 +146,7 @@ pub async fn delete(
             "このページの下に、あなたには見えないページ（他の人の下書きなど）があるため、ゴミ箱へ移せません".into(),
         ));
     }
-    let count = trash_page(&st.db, acc.all(), id, cu.user.id).await?;
-    Ok(Json(json!({ "trashed": count })))
+    trash_page(db, acc.all(), id, user_id).await
 }
 
 /// ページを子孫ごとゴミ箱へ移し、移した件数を返す（API と CLI で共用）。
