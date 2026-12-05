@@ -15,6 +15,8 @@
 | 2 | wasm の最小導入（URL の検査と埋め込みの判定をサーバーと共有） | wasm の仕組みを小さく通す | 0.20 |
 | 3 | API トークン | SSH なしで手元から投稿・読み出し | 0.21 |
 | 4 | MCP サーバー | Claude などの AI ツールから BrikRS を使う | 0.22 |
+| 4-2 | HTTP の MCP（サーバーに `/mcp`、Bearer） | 4-3 の土台。`cargo install` なしでつなぐ | 0.21 |
+| 4-3 | OAuth（claude.ai・Gemini のコネクタ）と `post` 権限 | claude.ai・Gemini からの自動投稿 | 0.22 |
 | 5 | wasm の発展（Markdown 変換の共有ほか） | 二重実装をなくす | 0.23〜 |
 | 合間 | sitemap.xml・予約投稿 | 小さくすぐ効くもの | いつでも |
 
@@ -185,7 +187,7 @@
 ## 段階4：MCP サーバー
 
 - **目的**：Claude Code・Claude デスクトップなどの MCP クライアントから、BrikRS を調べる・書き込む道具として使う
-- **形**：まずは**手元で動く stdio の MCP サーバー**にする。段階3の API をトークンで呼ぶだけの小さなプログラムで、サーバー側に新しい入口を増やさない。サーバー側に HTTP の MCP の入口を置く形は、必要になってから考える
+- **形**：まずは**手元で動く stdio の MCP サーバー**にする。段階3の API をトークンで呼ぶだけの小さなプログラムで、サーバー側に新しい入口を増やさない。サーバー側に HTTP の MCP の入口を置く形は、必要になってから考える（→ claude.ai・Gemini からの自動投稿のために、4-2・4-3 で行う）
 - **変更範囲**
   - `backend/crates/brikrs-mcp/`（新規）：Rust の MCP SDK（公式の `rmcp` が候補。版と API は作業時に確認）で stdio サーバーを作る。設定は環境変数（`BRIKRS_URL`・`BRIKRS_TOKEN`）
   - 道具（tool）
@@ -204,6 +206,74 @@
   - BRIKRS_URL は https（http は localhost だけ）、転送に従わない。エラーは、AI が次の手を決められる文にして返す（401・404・409・429 など）
   - 開発用 DB で、実物の `brikrs-mcp` を標準入出力でつないで「検索 → 読む → スレッド → 返信」、作成・ゴミ箱、読み取りトークンで書き込みの道具が出ないことを確認
   - しなかったもの：既存ページの上書きの道具（Markdown で表せないものが消えるため。`/api/v1/` の PUT は使える）、GitHub のリリースへの実行ファイルの配置（`cargo install --git` で入れる）
+
+### 4-2 HTTP の MCP（サーバーに `/mcp`、Bearer）
+
+- **目的**
+  - claude.ai・Gemini から自動投稿する（4-3）ための土台。両方とも**リモートの MCP（HTTP）だけ**を受け付ける（手元の stdio はつなげない）
+  - 先に Bearer（今の API トークン）で通しておき、4-3 では認証の部分だけを足せばよい形にする
+  - あわせて、Claude Code などのヘッダーを指定できるクライアントは、`cargo install` なしで URL とトークンだけでつなげるようになる
+- **変更範囲**
+  - 道具の共有：`brikrs-mcp` の `tools.rs` が reqwest を直接呼んでいる所を trait（`get_json`・`post_json` など）にする
+    - stdio 版：今までどおり reqwest
+    - サーバー版：届いた `Authorization` を付けて `v1_router()` をプロセスの中で呼ぶ（`tower::ServiceExt::oneshot`）。トークンの認証・回数制限・`Access::for_user`・ログを `/api/v1/` と完全に共用し、権限の判定を二重に書かない
+    - 道具の定義は lib にして backend から使う。reqwest まわりは feature で分け、backend には入れない
+  - rmcp の `transport-streamable-http-server`（既定の機能は切る。chrono を入れない）
+  - 動き方：セッションを持たない（`legacy_session_mode: false`）、JSON で返す（`json_response: true`）
+    - サーバーのメモリにセッションを持たない（mem_limit 128m）
+    - SSE を使わないので、リバースプロキシのバッファリング・タイムアウトの心配が無い
+  - 接続時の指示（instructions）と道具の表（読み取りトークンなら書き込みの道具を外す）は、起動時の1回ではなく、要求ごとに `/me` を見て決める
+  - 安全面
+    - 既定は無効。環境変数（例：`MCP_ENABLED=true`）で有効にする（入口を増やすので明示して有効にする）
+    - `allowed_hosts` は PUBLIC_URL のホスト（rmcp の既定は loopback だけ）
+    - `Origin` が付いていて PUBLIC_URL と違う要求は断る（DNS リバインディング対策。MCP の仕様でも求められている）。`Origin` が無い要求は通す
+    - Cookie が付いた要求は断る（`/api/v1/` と同じ）。失敗は 401＋`WWW-Authenticate: Bearer`
+    - 本文の大きさに上限
+  - README：Claude Code からの登録手順（`claude mcp add --transport http brikrs https://…/mcp --header "Authorization: Bearer brk_…"`）
+- **完了条件**
+  - 結合テスト：`/mcp` に JSON-RPC を送り、読み取り・書き込みトークンでの tools/list の違い、道具の呼び出し、失効したトークンの 401、他の Origin・他の Host・Cookie 付きの拒否、無効のとき 404
+  - 開発用 DB で、Claude Code から HTTP でつないで「検索 → 読む → スレッド → 返信」が通る
+  - stdio 版の動きが変わらない（今のテストが通る）
+
+### 4-3 OAuth（claude.ai・Gemini のコネクタ）と `post` 権限
+
+- **目的**：claude.ai（Web・スマホのアプリ）と Gemini アプリのコネクタから BrikRS につなぎ、自動投稿させる
+- **前提（2026-12-06 調べ）**
+  - claude.ai：リモート MCP の認証は OAuth。クライアントの登録は CIMD・動的登録（DCR）・事前登録（client ID・secret をコネクタの詳細設定に入れる）のどれか。戻り先は `https://claude.ai/api/mcp/auth_callback`。401 の `WWW-Authenticate` の `resource_metadata` から認可サーバーを見つける。protected resource metadata の `resource` は、利用者が入力する URL と完全に一致させる
+  - Gemini アプリ：設定 → コネクタ → 「+ Custom」に HTTPS の URL。2026年11月末に一般向けに入ったばかり。認証は OAuth で、DCR が無ければ詳細設定に client ID・secret を手で入れる。戻り先は Google アカウントごとに作られる URI（第三者の記事による。作業時に Google の公式の説明で確かめ直す）
+  - 両方で使えるのは DCR か事前登録
+- **決めたこと（2026-12-06）**
+  - **クライアントは事前登録**にする（誰でも登録できる入口を作らない。身内規模なら十分）。DCR・CIMD は入れない
+  - **`post` 権限を足す**：無人の AI に `write` を渡すと、移動・ゴミ箱・上書きまでできてしまうため
+- **変更範囲**
+  - 権限 `post`（`read` ＜ `post` ＜ `write`）
+    - できること：読み取りすべてと、新規作成・返信（`POST /api/v1/pages`）だけ。上書き・移動・ゴミ箱は 403
+    - API トークン（「アカウント」・管理画面）でも選べるようにする。MCP の道具の表は `post` なら `create_page`・`reply` だけを出す
+    - 結合テストの表に `post` の列を足す
+  - 管理画面に「OAuth クライアント」：名前・戻り先の URI（複数可。完全一致で比べる）・許す最大の権限。作成時に client ID と secret を一度だけ表示（secret は DB にハッシュだけ）。無効化・削除
+    - Gemini の戻り先 URI はアカウントごとなので、初回の登録で画面に出る URI を写して足す手間が1回かかる
+  - 入口
+    - `/.well-known/oauth-protected-resource`（`/mcp` 用）・`/.well-known/oauth-authorization-server`
+    - `/oauth/authorize`：パラメーターを確かめてから同意画面へ。`client_id` が無い・戻り先が登録と完全一致しないときは、戻り先へ転送せずにエラー画面（オープンリダイレクトにしない）
+    - `/oauth/token`：`authorization_code`（PKCE S256 は必須。`plain` は断る）と `refresh_token`。クライアントの認証は client secret
+  - 同意画面（ログイン中の SPA。閲覧者の JS に入れないよう遅延読み込み）
+    - 表示：クライアント名・戻り先のホスト・求められた権限（登録の最大値で頭打ち。`post` を既定に選ぶ）
+    - 「誰として許可するか」：本人。管理者なら API 専用ユーザー（0.20.0）としても許可できる（例：「claude」ユーザーとして自動投稿させる。管理者が API 専用ユーザーのトークンを作れるのと同じ考え方。管理者自身のパスワードを求めるのも同じ）
+    - 許可は CSRF トークン付きの `fetch` で送り、返った URL へ `location` で移る（CSP の `form-action 'self'` は、フォーム送信後の外部への転送も止めるため）
+  - トークン
+    - 認可コード：1回だけ・短時間（数分）。使い回されたら、そのコードから出したトークンを失効させる
+    - アクセストークン：短く（1時間など）。リフレッシュトークン：使うたびに作り直し、期限は延長式（90日など）。無人の自動投稿はリフレッシュが回り続けることが前提
+    - DB には SHA-256 だけ。`api_tokens` に「OAuth：<クライアント名>」として載せ、「アカウント」と管理画面の一覧から失効できる（失効するとリフレッシュトークンも使えない）。マイグレーションでクライアントとの結びつきとリフレッシュトークンを足す
+    - クライアントを無効化・削除したら、そのクライアントのトークンもすべて使えなくする
+  - `/mcp` の 401 に `WWW-Authenticate: Bearer resource_metadata="…"` を付ける
+  - 回数制限：`/oauth/token` の失敗は IP ごとに数える（API トークンの認証の失敗と同じ扱い）
+  - README：claude.ai・Gemini への登録手順（管理画面でクライアントを作る → ID・secret をコネクタの詳細設定に入れる → 同意）
+- **完了条件**
+  - claude.ai と Gemini アプリの両方から、コネクタでつないで「検索 → 読む → 投稿・返信」が通る。時間をおいて（アクセストークンの期限が切れたあと）もリフレッシュでつながり続ける
+  - `post` のトークンで上書き・移動・ゴミ箱が 403、道具の表に出ない
+  - 結合テスト：PKCE の不一致・コードの使い回し・期限切れ・戻り先の不一致・他のクライアントのコード・失効後のリフレッシュがすべて断られる
+  - リリース前に、第三者の視点で見直す（redirect URI の完全一致、オープンリダイレクト、同意画面の CSRF、コードの使い回し、PKCE の強制、他人として許可できないこと）
+- **運用の注意**：ページの内容は Anthropic・Google のサーバーを通ってやり取りされる。見える範囲は許可したユーザーと同じなので、自動投稿には、見せてよい範囲だけが見える API 専用ユーザーを使うのがよい
 
 ---
 
@@ -268,4 +338,6 @@
 
 1. ~~段階2で wasm のビルドに使う道具（`wasm-pack` か `wasm-bindgen-cli` か）。Windows と Mac の両方に入れる必要がある~~ → **wasm-bindgen-cli**（2026-12-05）。ビルドのたびに外から道具を取ってこない。Windows にも `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る
 2. ~~段階3の API で、既存ページの上書きまで入れるか（今の CLI は新規作成だけ）~~ → **入れる**（2026-12-05）。base_version を必須にして、画面と同じ衝突検知を通す
-3. 段階4の MCP サーバーの配布方法（`cargo install` だけでよいか）
+3. ~~段階4の MCP サーバーの配布方法（`cargo install` だけでよいか）~~ → stdio 版は `cargo install --git` のまま。手元に入れずに使いたい場合は 4-2 の HTTP でつなぐ（2026-12-06）
+4. ~~4-3 の OAuth クライアントの登録方法（事前登録か DCR か）~~ → **事前登録**（2026-12-06）。誰でも登録できる入口を作らない
+5. ~~自動投稿向けに、新規作成・返信だけの権限を足すか~~ → **`post` を足す**（2026-12-06）。API トークンでも選べるようにする
