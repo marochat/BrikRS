@@ -142,7 +142,7 @@
   - 編集画面の埋め込みの判定がサーバーと同じ実装になっている
   - 同じテスト用データで、Rust（`cargo test`）と TS（vitest）の両方が通る
   - サーバー側の検査はそのまま残す（wasm の判定は使い勝手のためで、安全はサーバーで守る）
-- **実施**：
+- **実施（0.17.1）**：
   - 登録表に `from_input`（ダイアログの入力：URL のほか、YouTube の動画 ID・`https://` を省いた URL、Google マップの埋め込みコード、X の投稿の ID）と `frame_url`（iframe の URL）を足した。wasm から `embedFromInput` を呼び、YouTube・Google マップ・X のダイアログで使う（`frontend/src/coreWasm.ts` の `useCore`）。TS の `parseVideoId`・`parseMap` は消した。X のダイアログは送る前に読み取れるかを確かめる（wasm を読み込めなければ今までどおりサーバーが判定）
   - テスト用データは `backend/crates/brikrs-core/testdata/urls.json`（`from_url`・`from_input`・`frame_url`・`safe_url`）。期待値は消す前の TS の実装から作り、Rust の答えと一致することを確かめた。vitest（`npm test`）は、TS の `safeUrl`・`embedUrl` と、ビルドした wasm の `embedFromInput` を同じデータで確かめる。Rust 側は、iframe の URL が frame-src のオリジンであることも確かめる
   - `safeUrl` は `frontend/src/safeUrl.ts` に分け、サーバーの `is_safe_url` と同じ判定に揃えた。違っていたのは、TS が通して Rust が断っていた形だけ（`foo/bar:baz` のように `:` の前がスキームの形でないもの、U+0080〜U+009F の制御文字を挟んだもの、ASCII 以外の文字を含むスキーム）。保存時にサーバーが空にしているので、表示は変わらない
