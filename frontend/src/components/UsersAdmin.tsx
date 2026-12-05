@@ -1,14 +1,19 @@
-import { useEffect, useState } from 'react'
+import { Fragment, Suspense, lazy, useEffect, useState } from 'react'
 import { api, type User } from '../api'
 import { useApp } from '../AppContext'
 
-const emptyForm = { username: '', display_name: '', password: '', is_admin: false }
+// 閲覧者の JS に入れないよう、トークンの欄は開いたときに読み込む
+const ApiTokens = lazy(() => import('./ApiTokens'))
+
+const emptyForm = { username: '', display_name: '', password: '', is_admin: false, api_only: false }
 
 export default function UsersAdmin() {
   const { me } = useApp()
   const [users, setUsers] = useState<User[]>([])
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState<string | null>(null)
+  // トークンの欄を開いているユーザー
+  const [tokensOf, setTokensOf] = useState<number | null>(null)
 
   const load = () =>
     api
@@ -38,8 +43,23 @@ export default function UsersAdmin() {
   }
 
   const resetPassword = (u: User) => {
-    const pw = prompt(`${u.display_name} の新しいパスワード（10文字以上）`)
+    const pw = prompt(
+      u.api_only
+        ? `${u.display_name} にパスワードを設定すると、画面からログインできるようになります（API 専用ではなくなります）。新しいパスワード（10文字以上）`
+        : `${u.display_name} の新しいパスワード（10文字以上）`,
+    )
     if (pw) run(() => api.updateUser(u.id, { password: pw }))
+  }
+
+  const disablePassword = (u: User) => {
+    if (
+      confirm(
+        `${u.display_name} のパスワードを無効にして、API 専用ユーザーにしますか？\n` +
+          '画面からはログインできなくなり、ログイン中の端末はログアウト、2段階認証も解除されます。' +
+          'API トークンとサーバーの CLI（brikrs page）はそのまま使えます。パスワードを設定し直せば戻せます。',
+      )
+    )
+      run(() => api.updateUser(u.id, { disable_password: true }))
   }
 
   const resetTotp = (u: User) => {
@@ -62,41 +82,66 @@ export default function UsersAdmin() {
                 <th>ユーザー名</th>
                 <th>表示名</th>
                 <th>管理者</th>
+                <th>ログイン</th>
                 <th>2段階認証</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
               {users.map((u) => (
-                <tr key={u.id}>
-                  <td>{u.username}</td>
-                  <td>{u.display_name}</td>
-                  <td>
-                    <input
-                      className="form-check-input"
-                      type="checkbox"
-                      checked={u.is_admin}
-                      disabled={u.id === me?.id}
-                      onChange={(e) => run(() => api.updateUser(u.id, { is_admin: e.target.checked }))}
-                    />
-                  </td>
-                  <td>{u.totp_enabled ? '✅ 有効' : <span className="muted">無効</span>}</td>
-                  <td className="row-actions">
-                    <button className="btn btn-sm btn-outline-secondary" onClick={() => resetPassword(u)}>
-                      パスワード再設定
-                    </button>
-                    {u.totp_enabled && u.id !== me?.id && (
-                      <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => resetTotp(u)}>
-                        2段階認証を解除
+                <Fragment key={u.id}>
+                  <tr>
+                    <td>{u.username}</td>
+                    <td>{u.display_name}</td>
+                    <td>
+                      <input
+                        className="form-check-input"
+                        type="checkbox"
+                        checked={u.is_admin}
+                        disabled={u.id === me?.id || u.api_only}
+                        title={u.api_only ? 'API 専用ユーザーは管理者にできません' : undefined}
+                        onChange={(e) => run(() => api.updateUser(u.id, { is_admin: e.target.checked }))}
+                      />
+                    </td>
+                    <td>{u.api_only ? <span className="badge text-bg-secondary">API 専用</span> : 'パスワード'}</td>
+                    <td>{u.api_only ? <span className="muted">—</span> : u.totp_enabled ? '✅ 有効' : <span className="muted">無効</span>}</td>
+                    <td className="row-actions">
+                      <button
+                        className={`btn btn-sm ${tokensOf === u.id ? 'btn-secondary' : 'btn-outline-secondary'}`}
+                        onClick={() => setTokensOf(tokensOf === u.id ? null : u.id)}
+                      >
+                        トークン
                       </button>
-                    )}
-                    {u.id !== me?.id && (
-                      <button className="btn btn-sm btn-outline-danger ms-1" onClick={() => remove(u)}>
-                        削除
+                      <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => resetPassword(u)}>
+                        {u.api_only ? 'パスワードを設定' : 'パスワード再設定'}
                       </button>
-                    )}
-                  </td>
-                </tr>
+                      {!u.api_only && !u.is_admin && (
+                        <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => disablePassword(u)}>
+                          API 専用にする
+                        </button>
+                      )}
+                      {u.totp_enabled && u.id !== me?.id && (
+                        <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => resetTotp(u)}>
+                          2段階認証を解除
+                        </button>
+                      )}
+                      {u.id !== me?.id && (
+                        <button className="btn btn-sm btn-outline-danger ms-1" onClick={() => remove(u)}>
+                          削除
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                  {tokensOf === u.id && (
+                    <tr>
+                      <td colSpan={6} className="bg-body-tertiary">
+                        <Suspense fallback={<p className="muted small m-0">読み込み中…</p>}>
+                          <ApiTokens user={u} />
+                        </Suspense>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -127,25 +172,46 @@ export default function UsersAdmin() {
             <input
               className="form-control mt-1"
               type="password"
-              value={form.password}
+              value={form.api_only ? '' : form.password}
+              disabled={form.api_only}
+              placeholder={form.api_only ? 'API 専用ユーザーには要りません' : undefined}
               autoComplete="new-password"
               onChange={(e) => setForm({ ...form, password: e.target.value })}
             />
           </label>
-          <label className="form-check col-md-6 align-self-end mb-2 ms-2">
-            <input
-              className="form-check-input"
-              type="checkbox"
-              checked={form.is_admin}
-              onChange={(e) => setForm({ ...form, is_admin: e.target.checked })}
-            />
-            管理者にする
-          </label>
+          <div className="col-md-6 align-self-end vstack gap-1 mb-2">
+            <label className="form-check ms-2 mb-0">
+              <input
+                className="form-check-input"
+                type="checkbox"
+                checked={form.api_only}
+                onChange={(e) =>
+                  setForm({ ...form, api_only: e.target.checked, is_admin: e.target.checked ? false : form.is_admin })
+                }
+              />
+              API 専用（パスワードなし。API トークン・MCP・サーバーの CLI だけで使う）
+            </label>
+            <label className="form-check ms-2 mb-0">
+              <input
+                className="form-check-input"
+                type="checkbox"
+                checked={form.is_admin}
+                disabled={form.api_only}
+                onChange={(e) => setForm({ ...form, is_admin: e.target.checked })}
+              />
+              管理者にする
+            </label>
+          </div>
+          {form.api_only && (
+            <p className="muted small col-12 m-0">
+              追加したあと、一覧の「トークン」からこのユーザーの API トークンを作ります。
+            </p>
+          )}
           <div className="col-12">
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={!form.username || !form.display_name || !form.password}
+              disabled={!form.username || !form.display_name || (!form.api_only && !form.password)}
             >
               追加
             </button>

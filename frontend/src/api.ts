@@ -9,6 +9,8 @@ export type User = {
   totp_enabled: boolean
   /** カラーテーマ（auto / light / dark） */
   theme: ThemePref
+  /** パスワードでログインできない、API トークンだけで使うユーザー */
+  api_only: boolean
 }
 
 export type PageSummary = {
@@ -389,6 +391,13 @@ export const api = {
   createApiToken: (req: { name: string; scope: ApiTokenScope; expires_days: number | null; password: string }) =>
     request<ApiToken & { token: string }>('POST', '/me/tokens', req),
   revokeApiToken: (id: number) => request<ApiToken>('DELETE', `/me/tokens/${id}`),
+  // 管理画面：全ユーザーのトークンの一覧・失効と、API 専用ユーザーのトークンの作成（password は管理者自身のもの）
+  userApiTokens: (userId: number) => request<ApiToken[]>('GET', `/users/${userId}/tokens`),
+  createUserApiToken: (
+    userId: number,
+    req: { name: string; scope: ApiTokenScope; expires_days: number | null; password: string },
+  ) => request<ApiToken & { token: string }>('POST', `/users/${userId}/tokens`, req),
+  revokeUserApiToken: (userId: number, id: number) => request<ApiToken>('DELETE', `/users/${userId}/tokens/${id}`),
 
   site: () => request<SiteSettings>('GET', '/site'),
   updateSite: (s: SiteSettings) => request<SiteSettings>('PUT', '/site', s),
@@ -542,9 +551,12 @@ export const api = {
   deleteSnippet: (id: number) => request('DELETE', `/snippets/${id}`),
 
   listUsers: () => request<User[]>('GET', '/users'),
-  createUser: (u: { username: string; display_name: string; password: string; is_admin: boolean }) =>
+  createUser: (u: { username: string; display_name: string; password: string; is_admin: boolean; api_only: boolean }) =>
     request<User>('POST', '/users', u),
-  updateUser: (id: number, patch: { display_name?: string; is_admin?: boolean; password?: string; reset_totp?: boolean }) =>
+  updateUser: (
+    id: number,
+    patch: { display_name?: string; is_admin?: boolean; password?: string; reset_totp?: boolean; disable_password?: boolean },
+  ) =>
     request<User>('PUT', `/users/${id}`, patch),
   deleteUser: (id: number) => request('DELETE', `/users/${id}`),
 

@@ -43,7 +43,15 @@ pub async fn hash_password(password: String) -> AppResult<String> {
     .map_err(AppError::from)
 }
 
+/// API 専用ユーザー（パスワードでのログインを無効にした人）の password_hash。どのパスワードとも一致しない
+pub const NO_PASSWORD: &str = "";
+
 pub async fn verify_password(password: String, hash: String) -> bool {
+    // API 専用ユーザーでも普通の検証と同じだけ時間をかけ、応答時間でパスワードの有無が分からないようにする
+    if hash == NO_PASSWORD {
+        let _ = Box::pin(verify_password(password, dummy_hash().to_string())).await;
+        return false;
+    }
     tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash)
             .map(|parsed| {
@@ -273,5 +281,18 @@ impl FromRequestParts<AppState> for AdminUser {
             return Err(AppError::Forbidden);
         }
         Ok(AdminUser(cu))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn api_only_user_never_matches_a_password() {
+        assert!(!verify_password(String::new(), NO_PASSWORD.into()).await);
+        assert!(!verify_password("dummy-password-for-timing".into(), NO_PASSWORD.into()).await);
+        let h = hash_password("correct-horse-battery".into()).await.unwrap();
+        assert!(verify_password("correct-horse-battery".into(), h).await);
     }
 }

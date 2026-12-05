@@ -107,6 +107,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", put(users::update).delete(users::delete))
+        .route("/users/{id}/tokens", get(tokens::admin_list).post(tokens::admin_create))
+        .route("/users/{id}/tokens/{token_id}", axum::routing::delete(tokens::admin_revoke))
         .route("/groups", get(groups::list).post(groups::create))
         .route("/groups/{id}", put(groups::update).delete(groups::delete))
 }
@@ -131,10 +133,13 @@ pub struct PublicUser {
     pub is_admin: bool,
     pub totp_enabled: bool,
     pub theme: String,
+    /// パスワードでログインできない、API トークンだけで使うユーザー
+    pub api_only: bool,
 }
 
 impl From<user::Model> for PublicUser {
     fn from(u: user::Model) -> Self {
+        let api_only = u.api_only();
         Self {
             id: u.id,
             username: u.username,
@@ -142,6 +147,7 @@ impl From<user::Model> for PublicUser {
             is_admin: u.is_admin,
             totp_enabled: u.totp_secret.is_some(),
             theme: u.theme.unwrap_or_else(|| "auto".into()),
+            api_only,
         }
     }
 }

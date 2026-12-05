@@ -87,8 +87,10 @@ const USAGE: &str = "\
   brikrs [serve]                                サーバーを起動（起動時にマイグレーションも実行）
   brikrs migrate                                マイグレーションだけ実行
   brikrs maintenance                            掃除（ゴミ箱の自動削除・履歴の上限・未使用の画像）を1回実行
-  brikrs create-user <username> [--admin] [--name 表示名]
+  brikrs create-user <username> [--admin | --api-only] [--name 表示名]
                                                     ユーザー作成。パスワードは標準入力の1行目から読む
+                                                    （--api-only はパスワードでログインできない API 専用ユーザー。
+                                                     パスワードは聞かない。トークンは管理画面で作る）
   brikrs seed                                   サンプルページ（BrikRS の紹介・使い方・書式・仕様）を追加する
                                                     （新しい DB では初回起動で自動的に入る。SEED_SAMPLES=false で無効）
   brikrs seed --update --user <username> [--dry-run]
@@ -259,10 +261,12 @@ async fn create_user_cmd(args: &[String]) -> anyhow::Result<()> {
     let mut username = None;
     let mut display_name = None;
     let mut is_admin = false;
+    let mut api_only = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--admin" => is_admin = true,
+            "--api-only" => api_only = true,
             "--name" => display_name = it.next().cloned(),
             s if username.is_none() && !s.starts_with("--") => username = Some(s.to_string()),
             _ => bail!("{USAGE}"),
@@ -271,18 +275,25 @@ async fn create_user_cmd(args: &[String]) -> anyhow::Result<()> {
     let username = username.context(USAGE)?;
     let display_name = display_name.unwrap_or_else(|| username.clone());
 
-    eprint!("パスワード: ");
-    let mut pw = String::new();
-    std::io::stdin().lock().read_line(&mut pw)?;
-    let pw = pw.trim_end_matches(['\r', '\n']).to_string();
+    let pw = if api_only {
+        None
+    } else {
+        eprint!("パスワード: ");
+        let mut pw = String::new();
+        std::io::stdin().lock().read_line(&mut pw)?;
+        Some(pw.trim_end_matches(['\r', '\n']).to_string())
+    };
 
     let db = connect().await?;
     let u = api::create_user(&db, &username, &display_name, pw, is_admin)
         .await
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     println!(
-        "ユーザーを作成しました: id={} username={} admin={}",
-        u.id, u.username, u.is_admin
+        "ユーザーを作成しました: id={} username={} admin={} api_only={}",
+        u.id,
+        u.username,
+        u.is_admin,
+        u.api_only()
     );
     Ok(())
 }

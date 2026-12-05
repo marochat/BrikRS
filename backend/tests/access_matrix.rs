@@ -805,6 +805,103 @@ async fn check_token_writes(w: &World, rep: &mut Report) {
 
 // ---------- 書き込み ----------
 
+/// API 専用ユーザー（パスワードなし）と、管理画面でのトークンの管理
+async fn check_api_only_users(w: &World, rep: &mut Report) {
+    let admin = w.c(Role::Admin);
+    let login = |user: &'static str, pw: &'static str| async move {
+        Client::new(&w.base).req(Method::POST, "/api/login", Some(json!({ "username": user, "password": pw }))).await.0
+    };
+    let token_req = |name: &str| json!({ "name": name, "scope": "write", "password": PASSWORD });
+
+    // 作成：パスワードは要らない。管理者にはできない
+    let (st, svc) = admin.req(Method::POST, "/api/users", Some(json!({ "username": "svc", "display_name": "Bot", "api_only": true }))).await;
+    rep.eq("API 専用ユーザーの作成".into(), (st, svc["api_only"].as_bool()), (200, Some(true)));
+    let svc_id = svc["id"].as_i64().unwrap_or_default();
+    let (st, _) = admin
+        .req(Method::POST, "/api/users", Some(json!({ "username": "svc2", "display_name": "x", "api_only": true, "is_admin": true })))
+        .await;
+    rep.eq("API 専用の管理者は作れない".into(), st, 400);
+    let (st, _) = admin.req(Method::PUT, &format!("/api/users/{svc_id}"), Some(json!({ "is_admin": true }))).await;
+    rep.eq("API 専用ユーザーを管理者にできない".into(), st, 400);
+    // パスワードでログインできない（空のパスワードでも）
+    rep.eq("API 専用ユーザーのログイン".into(), login("svc", "").await, 400);
+    rep.eq("API 専用ユーザーのログイン（何かのパスワード）".into(), login("svc", PASSWORD).await, 400);
+
+    // 管理者がトークンを作る（パスワードは管理者自身のもの）
+    let path = format!("/api/users/{svc_id}/tokens");
+    let (st, _) = admin
+        .req(Method::POST, &path, Some(json!({ "name": "x", "scope": "write", "password": "wrong-password" })))
+        .await;
+    rep.eq("管理者のパスワード違い".into(), st, 400);
+    let (st, t) = admin.req(Method::POST, &path, Some(token_req("bot"))).await;
+    rep.eq("API 専用ユーザーのトークンを管理者が作る".into(), st, 200);
+    let tok = t["token"].as_str().unwrap_or_default().to_string();
+    let bot = Client::token(&w.base, &tok);
+    let (st, me) = bot.get("/api/v1/me").await;
+    rep.eq("API 専用ユーザーのトークンで me".into(), (st, me["username"].as_str()), (200, Some("svc")));
+    let (st, _) = bot.req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "# bot の投稿" }))).await;
+    rep.eq("API 専用ユーザーのトークンで投稿".into(), st, 201);
+    let (st, list) = admin.get(&path).await;
+    rep.eq("管理者がトークンの一覧を見る".into(), (st, list.as_array().map(Vec::len)), (200, Some(1)));
+    // 管理者以外は使えない
+    for r in [Role::Guest, Role::Owner] {
+        let (st, _) = w.c(r).get(&path).await;
+        rep.eq(format!("{r:?} が他の人のトークンの一覧"), st, if r == Role::Guest { 401 } else { 403 });
+        let (st, _) = w.c(r).req(Method::POST, &path, Some(token_req("x"))).await;
+        rep.eq(format!("{r:?} が他の人のトークンを作る"), st, if r == Role::Guest { 401 } else { 403 });
+    }
+    // 管理者が失効させる → 401
+    let tid = t["id"].as_i64().unwrap_or_default();
+    let (st, v) = admin.req(Method::DELETE, &format!("{path}/{tid}"), None).await;
+    rep.eq("管理者が失効".into(), (st, v["revoked_at"].is_string()), (200, true));
+    rep.eq("失効した API 専用ユーザーのトークン".into(), bot.get("/api/v1/me").await.0, 401);
+
+    // パスワードでログインする人：一覧・失効はできるが、作れない
+    let alice_id = {
+        let (_, users) = admin.get("/api/users").await;
+        users.as_array().into_iter().flatten().find(|u| u["username"] == "alice").and_then(|u| u["id"].as_i64()).unwrap_or_default()
+    };
+    let (alice_tid, alice_tok) = make_token(w, Role::Owner, "read").await;
+    let apath = format!("/api/users/{alice_id}/tokens");
+    let (st, _) = admin.req(Method::POST, &apath, Some(token_req("x"))).await;
+    rep.eq("パスワードのある人のトークンは管理者が作れない".into(), st, 400);
+    let (st, list) = admin.get(&apath).await;
+    rep.eq("パスワードのある人のトークンの一覧".into(), (st, ids_in(&list).contains(&alice_tid)), (200, true));
+    // 別の人のトークンの id を、違うユーザーの道で失効させることはできない
+    let (st, _) = admin.req(Method::DELETE, &format!("{path}/{alice_tid}"), None).await;
+    rep.eq("持ち主の違うトークンの失効".into(), st, 404);
+    let (st, _) = admin.req(Method::DELETE, &format!("{apath}/{alice_tid}"), None).await;
+    rep.eq("パスワードのある人のトークンを管理者が失効".into(), st, 200);
+    rep.eq("管理者が失効させたトークン".into(), Client::token(&w.base, &alice_tok).get("/api/v1/me").await.0, 401);
+
+    // パスワードのある人を API 専用にする → ログイン中の端末はログアウト、ログインできない。トークンは使える。パスワードを設定し直すと戻る
+    let (_, dave) = admin
+        .req(Method::POST, "/api/users", Some(json!({ "username": "dave", "display_name": "dave", "password": PASSWORD })))
+        .await;
+    let dave_id = dave["id"].as_i64().unwrap_or_default();
+    let dave_c = Client::login(&w.base, "dave").await;
+    let dave_tok = dave_c.ok(Method::POST, "/api/me/tokens", token_req("dave")).await["token"].as_str().unwrap_or_default().to_string();
+    let upath = format!("/api/users/{dave_id}");
+    let (st, v) = admin.req(Method::PUT, &upath, Some(json!({ "disable_password": true }))).await;
+    rep.eq("API 専用にする".into(), (st, v["api_only"].as_bool()), (200, Some(true)));
+    let (_, me) = dave_c.get("/api/me").await;
+    rep.eq("API 専用にするとログアウト".into(), me["user"].is_null(), true);
+    rep.eq("API 専用にしたあとのログイン".into(), login("dave", PASSWORD).await, 400);
+    rep.eq("API 専用にしたあともトークンは使える".into(), Client::token(&w.base, &dave_tok).get("/api/v1/me").await.0, 200);
+    let (st, _) = admin.req(Method::PUT, &upath, Some(json!({ "password": PASSWORD }))).await;
+    rep.eq("パスワードを設定し直す".into(), st, 200);
+    rep.eq("パスワードを設定し直したあとのログイン".into(), login("dave", PASSWORD).await, 200);
+    // 管理者（自分を含む）はパスワードを無効にできない
+    let admin_id = {
+        let (_, me) = admin.get("/api/me").await;
+        me["user"]["id"].as_i64().unwrap_or_default()
+    };
+    let (st, _) = admin.req(Method::PUT, &format!("/api/users/{admin_id}"), Some(json!({ "disable_password": true }))).await;
+    rep.eq("管理者のパスワードは無効にできない".into(), st, 400);
+    let (st, _) = admin.req(Method::PUT, &upath, Some(json!({ "disable_password": true, "is_admin": true }))).await;
+    rep.eq("API 専用にしながら管理者にはできない".into(), st, 400);
+}
+
 async fn check_writes(w: &World, rep: &mut Report) {
     // ロック中のページも、公開範囲としては公開
     #[derive(Clone, Copy, Debug)]
@@ -946,6 +1043,7 @@ async fn access_matrix() {
     check_tokens(&env, &w, &fx, &mut rep).await;
     check_writes(&w, &mut rep).await;
     check_token_writes(&w, &mut rep).await;
+    check_api_only_users(&w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

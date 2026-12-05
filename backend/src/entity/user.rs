@@ -9,6 +9,7 @@ pub struct Model {
     #[sea_orm(unique)]
     pub username: String,
     pub display_name: String,
+    /// Argon2 のハッシュ。空なら API 専用ユーザー（パスワードでログインできない。auth::NO_PASSWORD）
     pub password_hash: String,
     pub is_admin: bool,
     pub created_at: DateTimeUtc,
@@ -23,3 +24,10 @@ pub struct Model {
 }
 
 impl ActiveModelBehavior for ActiveModel {}
+
+impl Model {
+    /// パスワードでのログインを無効にした、API トークンだけで使うユーザー
+    pub fn api_only(&self) -> bool {
+        self.password_hash == crate::auth::NO_PASSWORD
+    }
+}

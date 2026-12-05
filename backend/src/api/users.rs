@@ -59,17 +59,22 @@ pub async fn find_user(
         .await?)
 }
 
-/// ユーザー作成。CLI からも使う
+/// ユーザー作成。CLI からも使う。password が None なら API 専用ユーザー（パスワードでログインできない）
 pub async fn create_user(
     db: &sea_orm::DatabaseConnection,
     username: &str,
     display_name: &str,
-    password: String,
+    password: Option<String>,
     is_admin: bool,
 ) -> AppResult<user::Model> {
     validate_username(username)?;
     validate_display_name(display_name)?;
-    auth::validate_password_strength(&password)?;
+    if password.is_none() && is_admin {
+        return Err(AppError::BadRequest(ADMIN_NEEDS_PASSWORD.into()));
+    }
+    if let Some(pw) = &password {
+        auth::validate_password_strength(pw)?;
+    }
     let exists = user::Entity::find()
         .filter(user::Column::Username.eq(username))
         .one(db)
@@ -80,7 +85,10 @@ pub async fn create_user(
             "そのユーザー名は既に使われています".into(),
         ));
     }
-    let hash = auth::hash_password(password).await?;
+    let hash = match password {
+        Some(pw) => auth::hash_password(pw).await?,
+        None => auth::NO_PASSWORD.to_string(),
+    };
     Ok(user::ActiveModel {
         username: Set(username.to_string()),
         display_name: Set(display_name.trim().to_string()),
@@ -97,10 +105,18 @@ pub async fn create_user(
 pub struct CreateReq {
     username: String,
     display_name: String,
+    /// 初期パスワード。api_only なら要らない
+    #[serde(default)]
     password: String,
     #[serde(default)]
     is_admin: bool,
+    /// パスワードでログインできない、API トークンだけで使うユーザーにする（トークンは管理画面で作る）
+    #[serde(default)]
+    api_only: bool,
 }
+
+/// API 専用ユーザーを管理者にしない（トークンが漏れたときに、他の人の下書き・非公開のページまで読まれないように）
+const ADMIN_NEEDS_PASSWORD: &str = "API 専用ユーザーは管理者にできません";
 
 pub async fn create(
     State(st): State<AppState>,
@@ -111,7 +127,7 @@ pub async fn create(
         &st.db,
         &req.username,
         &req.display_name,
-        req.password,
+        (!req.api_only).then_some(req.password),
         req.is_admin,
     )
     .await?;
@@ -127,6 +143,10 @@ pub struct UpdateReq {
     /// 認証アプリを失くした人の2段階認証を解除する
     #[serde(default)]
     reset_totp: bool,
+    /// パスワードでのログインを無効にし、API 専用ユーザーにする（ログイン中の端末はログアウト、2段階認証も解除）。
+    /// 戻すときは password で新しいパスワードを設定する
+    #[serde(default)]
+    disable_password: bool,
 }
 
 pub async fn update(
@@ -139,6 +159,19 @@ pub async fn update(
         .one(&st.db)
         .await?
         .ok_or(AppError::NotFound)?;
+    if req.disable_password && req.password.is_some() {
+        return Err(AppError::BadRequest("パスワードの設定と無効化は一緒にできません".into()));
+    }
+    // 変更後に管理者で、かつパスワードが無い組み合わせは断る
+    let will_be_admin = req.is_admin.unwrap_or(u.is_admin);
+    let will_be_api_only = req.disable_password || (u.api_only() && req.password.is_none());
+    if will_be_admin && will_be_api_only {
+        return Err(AppError::BadRequest(if req.disable_password {
+            "管理者のパスワードは無効にできません（先に管理者の権限を外してください）".into()
+        } else {
+            ADMIN_NEEDS_PASSWORD.into()
+        }));
+    }
     let mut am: user::ActiveModel = u.into();
     if let Some(name) = req.display_name {
         validate_display_name(&name)?;
@@ -157,12 +190,20 @@ pub async fn update(
             "自分の2段階認証は「アカウント」から解除してください".into(),
         ));
     }
-    let reset_password = req.password.is_some();
+    let reset_password = req.password.is_some() || req.disable_password;
     if let Some(pw) = req.password {
         auth::validate_password_strength(&pw)?;
         am.password_hash = Set(auth::hash_password(pw).await?);
     }
+    if req.disable_password {
+        am.password_hash = Set(auth::NO_PASSWORD.to_string());
+    }
     let u = am.update(&st.db).await?;
+    if req.disable_password {
+        // ログインしないので2段階認証も要らない（残すと、パスワードを戻したときに古い認証アプリが要る）
+        super::totp::clear_totp(&st.db, id).await?;
+        tracing::info!(username = %u.username, by = %me.user.username, "password disabled (api only)");
+    }
     if req.reset_totp {
         super::totp::clear_totp(&st.db, id).await?;
         tracing::info!(username = %u.username, by = %me.user.username, "totp reset by admin");

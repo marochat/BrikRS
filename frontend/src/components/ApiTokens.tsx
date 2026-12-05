@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, type ApiToken, type ApiTokenScope } from '../api'
+import { api, type ApiToken, type ApiTokenScope, type User } from '../api'
 import { ago } from '../time'
 
 const EXPIRES = [
@@ -15,8 +15,22 @@ const status = (t: ApiToken): { text: string; live: boolean } => {
   return { text: '有効', live: true }
 }
 
-/** アカウント画面の「API トークン」欄。手元のスクリプトや AI ツールから /api/v1/ を使うためのトークン */
-export default function ApiTokens() {
+type Props = {
+  /** 管理画面で、このユーザーのトークンを扱う（省略すると自分のもの） */
+  user?: User
+}
+
+/** 「API トークン」欄。手元のスクリプトや AI ツールから /api/v1/ を使うためのトークン。
+ *  アカウント画面（自分のもの）と、管理画面のユーザー一覧（そのユーザーのもの）で使う */
+export default function ApiTokens({ user }: Props) {
+  // 管理画面で作れるのは API 専用ユーザーのものだけ（パスワードでログインする人のものは本人が作る）
+  const canCreate = !user || user.api_only
+  const ops = user
+    ? {
+        create: (req: Parameters<typeof api.createApiToken>[0]) => api.createUserApiToken(user.id, req),
+        revoke: (id: number) => api.revokeUserApiToken(user.id, id),
+      }
+    : { create: api.createApiToken, revoke: api.revokeApiToken }
   const [tokens, setTokens] = useState<ApiToken[] | null>(null)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
@@ -29,12 +43,12 @@ export default function ApiTokens() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const userId = user?.id
   useEffect(() => {
-    api
-      .apiTokens()
+    ;(userId === undefined ? api.apiTokens() : api.userApiTokens(userId))
       .then(setTokens)
       .catch((e: Error) => setError(e.message))
-  }, [])
+  }, [userId])
 
   const close = () => {
     setCreating(false)
@@ -48,7 +62,7 @@ export default function ApiTokens() {
     setBusy(true)
     setError(null)
     try {
-      const t = await api.createApiToken({ name, scope, expires_days: expires, password })
+      const t = await ops.create({ name, scope, expires_days: expires, password })
       const { token, ...item } = t
       setTokens((ts) => [item, ...(ts ?? [])])
       setCreated(token)
@@ -64,7 +78,7 @@ export default function ApiTokens() {
   const revoke = async (t: ApiToken) => {
     if (!confirm(`トークン「${t.name}」を失効させますか？このトークンを使っているスクリプトなどは使えなくなります（元に戻せません）`)) return
     try {
-      const r = await api.revokeApiToken(t.id)
+      const r = await ops.revoke(t.id)
       setTokens((ts) => ts?.map((x) => (x.id === r.id ? r : x)) ?? null)
     } catch (err) {
       setError((err as Error).message)
@@ -78,14 +92,23 @@ export default function ApiTokens() {
   }
 
   return (
-    <div className="card shadow-sm">
-      <div className="card-header brand-font">API トークン</div>
-      <div className="card-body vstack gap-3">
-        <p className="muted small m-0">
-          手元のスクリプトや AI ツールから、ページの読み出し・投稿をするためのトークンです（<code>/api/v1/</code>
-          、使い方は README）。見られる・書き換えられる範囲はあなたと同じで、管理画面の操作はできません。
-          「読み取り」はページを読むだけ、「書き込み」は作成・上書き・移動・ゴミ箱もできます。
-        </p>
+    <div className={user ? 'vstack gap-3' : 'card shadow-sm'}>
+      {!user && <div className="card-header brand-font">API トークン</div>}
+      <div className={user ? 'vstack gap-3' : 'card-body vstack gap-3'}>
+        {user ? (
+          <p className="muted small m-0">
+            {user.display_name}（{user.username}）のトークン。見られる・書き換えられる範囲はこのユーザーと同じです。
+            {user.api_only
+              ? 'API 専用ユーザーなので、トークンはここで作ります。'
+              : 'パスワードでログインするユーザーなので、トークンは本人が「アカウント」で作ります（ここでは一覧と失効だけ）。'}
+          </p>
+        ) : (
+          <p className="muted small m-0">
+            手元のスクリプトや AI ツールから、ページの読み出し・投稿をするためのトークンです（<code>/api/v1/</code>
+            、使い方は README）。見られる・書き換えられる範囲はあなたと同じで、管理画面の操作はできません。
+            「読み取り」はページを読むだけ、「書き込み」は作成・上書き・移動・ゴミ箱もできます。
+          </p>
+        )}
 
         {created && (
           <div className="alert alert-warning m-0 vstack gap-2">
@@ -141,7 +164,9 @@ export default function ApiTokens() {
         )}
         {tokens && tokens.length === 0 && !creating && <p className="muted small m-0">トークンはまだありません。</p>}
 
-        {creating ? (
+        {!canCreate ? (
+          error && <p className="error m-0">{error}</p>
+        ) : creating ? (
           <form className="vstack gap-2" onSubmit={create}>
             <label className="form-label mb-0">
               名前（何に使うか）
@@ -178,7 +203,7 @@ export default function ApiTokens() {
               </label>
             </div>
             <label className="form-label mb-0">
-              現在のパスワード（確認のため）
+              {user ? 'あなた（管理者）の現在のパスワード（確認のため）' : '現在のパスワード（確認のため）'}
               <input
                 className="form-control mt-1"
                 type="password"
