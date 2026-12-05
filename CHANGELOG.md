@@ -3,6 +3,21 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.21.0 - 2026-12-06
+
+### 追加
+- サーバーの HTTP の MCP（`/mcp`）：手元に `brikrs-mcp` を入れずに、URL と API トークンで MCP クライアントからつなげる（`claude mcp add --transport http brikrs https://…/mcp --header "Authorization: Bearer brk_…"`）。道具は stdio 版と同じで、読み取りトークンなら書き込みの道具は出ない
+  - 既定は無効。`MCP_ENABLED=true` で有効にする（無効のときは 404）
+  - 中では `/api/v1/` を同じプロセスの中で呼ぶので、見える範囲・回数制限・ログは `/api/v1/` と同じ
+  - セッションを持たず（サーバーのメモリに何も残さない）、JSON で返す（SSE を使わない）
+  - Host は `PUBLIC_URL` のホストだけ（未設定なら localhost だけ）。`Origin` が付いていれば、`PUBLIC_URL` と `MCP_ALLOWED_ORIGINS` に無いものは 403。Cookie 付きは 400、トークンが無い・使えなければ 401
+  - claude.ai・Gemini のコネクタ（OAuth）は次の段階（ROADMAP 4-3）
+
+### 内部の変更
+- `brikrs-mcp` を lib（道具の定義）と bin（stdio 版、feature `stdio`）に分け、サーバーは lib だけを使う（`cargo install` の手順は変わらない）
+- DB の変更は無い
+- 閲覧権限の結合テストに `/mcp` の行を足した
+
 ## 0.20.0 - 2026-12-06
 
 ### 追加
