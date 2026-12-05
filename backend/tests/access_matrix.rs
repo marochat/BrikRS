@@ -630,10 +630,18 @@ async fn check_tokens(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
             rep.eq(tag("me"), (st, me["username"].as_str()), (200, r.user()));
             let (_, list) = c.get("/api/v1/pages").await;
             let list = ids_in(&list);
+            // 最近の更新は上限30件で、ここまでに作った子ページで埋まるので、同じ人の画面の API と一致するかと、混ざらないかを見る
+            let (_, recent) = c.get("/api/v1/recent").await;
+            let recent = ids_in(&recent);
+            let (_, web_recent) = w.c(r).get("/api/recent").await;
+            rep.eq(tag("最近の更新が画面と同じ"), &recent, &ids_in(&web_recent));
             for (i, f) in fx.0.iter().enumerate() {
                 let lv = fx.visible(i, r) && !trashed.contains(&i);
                 let tag = |what: &str| format!("{r:?} {scope}トークン {what} {}", f.key);
                 rep.eq(tag("一覧"), list.contains(&f.id), lv);
+                if recent.contains(&f.id) {
+                    rep.eq(tag("最近の更新に出てよい"), lv && !fx.in_timeline(i), true);
+                }
                 let (st, v) = c.get(&format!("/api/v1/pages/{}", f.id)).await;
                 rep.eq(tag("取得"), st, if lv { 200 } else { 404 });
                 if st == 200 {

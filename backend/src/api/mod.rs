@@ -119,6 +119,7 @@ fn v1_router() -> Router<AppState> {
         .route("/pages/{id}", get(v1::get_page).put(v1::update).delete(v1::trash))
         .route("/pages/{id}/thread", get(v1::thread))
         .route("/pages/{id}/move", post(v1::move_page))
+        .route("/recent", get(v1::recent))
         .route("/search", get(v1::search))
 }
 

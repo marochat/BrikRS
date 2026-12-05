@@ -342,7 +342,12 @@ pub async fn recent(
     MaybeUser(cu): MaybeUser,
 ) -> AppResult<Json<Vec<Value>>> {
     let acc = Access::load(&st.db, cu.as_ref()).await?;
-    let hidden = excluded_from_recent(&acc);
+    Ok(Json(recent_items(&st.db, &acc).await?))
+}
+
+/// 最近更新されたページ（見えるものだけ。タイムラインの投稿・返信は除く）。画面と /api/v1/ で共用
+pub async fn recent_items(db: &DatabaseConnection, acc: &Access) -> AppResult<Vec<Value>> {
+    let hidden = excluded_from_recent(acc);
     let mut q = page::Entity::find()
         .select_only()
         .columns([
@@ -362,19 +367,18 @@ pub async fn recent(
         .order_by_desc(page::Column::UpdatedAt)
         .limit(RECENT_LIMIT)
         .into_model::<RecentItem>()
-        .all(&st.db)
+        .all(db)
         .await?;
-    let names = user_names(&st.db, rows.iter().map(|r| r.updated_by)).await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| {
-                let mut v = serde_json::to_value(&r).unwrap_or_default();
-                v["updated_by"] = json!(r.updated_by.and_then(|i| names.get(&i).cloned()));
-                v["snippet"] = json!(snippet(r.search_text.as_deref().unwrap_or("")));
-                v
-            })
-            .collect(),
-    ))
+    let names = user_names(db, rows.iter().map(|r| r.updated_by)).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let mut v = serde_json::to_value(&r).unwrap_or_default();
+            v["updated_by"] = json!(r.updated_by.and_then(|i| names.get(&i).cloned()));
+            v["snippet"] = json!(snippet(r.search_text.as_deref().unwrap_or("")));
+            v
+        })
+        .collect())
 }
 
 /// 本文の冒頭（一覧・フィード・OGP の説明文用）

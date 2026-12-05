@@ -196,6 +196,14 @@
   - MCP クライアントから「検索 → ページを読む → 返信する」が通る
   - 読み取りトークンのときは書き込みの道具が出ない
   - `trash_page` の説明文に「元に戻すにはゴミ箱から復元」と書く。確認なしで連続して消さないようにする
+- **実施**：
+  - `backend/crates/brikrs-mcp/`：rmcp 3.12（chrono を外すため既定の機能を切り、`macros`・`server`・`transport-io` だけ）。HTTP は reqwest＋rustls（ring・webpki-roots。サーバーと同じ組み合わせ）。workspace の一員だが `default-members` には入れない（Docker のビルドに入らない）
+  - 起動時に `/api/v1/me` でトークンと権限を確かめ、読み取りトークンなら書き込みの道具を道具の表から外す（MCP の tools/list を通したテストで確認）
+  - `recent_changes` のために `/api/v1/recent` を足した（画面の「最近の更新」と同じ処理を共用。結合テストで画面の API と一致することを確認）
+  - `trash_page` は、今のタイトルも渡させて一致しなければ断る（id の取り違え防止）。説明文と、接続時の指示（instructions）で「1ページずつ利用者に確認」と書いた。注釈は destructive_hint
+  - BRIKRS_URL は https（http は localhost だけ）、転送に従わない。エラーは、AI が次の手を決められる文にして返す（401・404・409・429 など）
+  - 開発用 DB で、実物の `brikrs-mcp` を標準入出力でつないで「検索 → 読む → スレッド → 返信」、作成・ゴミ箱、読み取りトークンで書き込みの道具が出ないことを確認
+  - しなかったもの：既存ページの上書きの道具（Markdown で表せないものが消えるため。`/api/v1/` の PUT は使える）、GitHub のリリースへの実行ファイルの配置（`cargo install --git` で入れる）
 
 ---
 

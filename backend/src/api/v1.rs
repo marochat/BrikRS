@@ -149,6 +149,12 @@ pub async fn thread(
     Ok(Json(json!({ "timeline": t.timeline, "root": t.root, "markdown": md })).into_response())
 }
 
+/// 最近更新されたページ（画面の「最近の更新」と同じ。タイムラインの投稿・返信は除く）
+pub async fn recent(State(st): State<AppState>, tu: TokenUser) -> AppResult<Json<Vec<Value>>> {
+    let acc = access_of(&st, &tu).await?;
+    Ok(Json(pages::recent_items(&st.db, &acc).await?))
+}
+
 #[derive(Deserialize)]
 pub struct SearchQuery {
     #[serde(default)]

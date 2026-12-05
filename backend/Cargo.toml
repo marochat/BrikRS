@@ -7,7 +7,7 @@ license = "Apache-2.0"
 
 # 共有クレート（crates/）もここを根にした workspace にする（Cargo.lock と target/ は backend/ に1つ）
 [workspace]
-members = ["crates/brikrs-core", "crates/brikrs-core-wasm"]
+members = ["crates/brikrs-core", "crates/brikrs-core-wasm", "crates/brikrs-mcp"]
 # cargo build・test・clippy を backend/ で実行したとき、共有クレートも対象にする
 # （brikrs-core-wasm は wasm32 向けにしか作らないので入れない。frontend の npm run wasm で作る）
 default-members = [".", "crates/brikrs-core"]
