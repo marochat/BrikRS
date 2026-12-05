@@ -113,8 +113,8 @@ pub fn router() -> Router<AppState> {
         .route("/groups/{id}", put(groups::update).delete(groups::delete))
 }
 
-/// API トークンで使う API（v1.rs）。Cookie では使えない
-fn v1_router() -> Router<AppState> {
+/// API トークンで使う API（v1.rs）。Cookie では使えない。/mcp（mcp.rs）も同じプロセスの中からこれを呼ぶ
+pub(crate) fn v1_router() -> Router<AppState> {
     Router::new()
         .route("/me", get(v1::me))
         .route("/pages", get(v1::list).post(v1::create))

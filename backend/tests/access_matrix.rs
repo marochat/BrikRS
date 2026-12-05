@@ -289,6 +289,8 @@ impl Env {
             // トークンの回数制限に、テストの要求が引っかからないように
             .env("API_RATE_LIMIT", "1000000")
             .env("API_AUTH_FAIL_LIMIT", "1000000")
+            .env("MCP_ENABLED", "true")
+            .env_remove("MCP_ALLOWED_ORIGINS")
             .env_remove("PUBLIC_URL")
             .env_remove("COMMENT_NOTIFY_TO");
         c
@@ -348,12 +350,18 @@ impl Env {
     }
 
     async fn serve(&self) -> Server {
+        self.serve_with(&[]).await
+    }
+
+    /// 環境変数を足して（上書きして）起動する
+    async fn serve_with(&self, vars: &[(&str, &str)]) -> Server {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let base = format!("http://127.0.0.1:{port}");
-        let log = self.work.join("server.log");
+        let log = self.work.join(format!("server-{port}.log"));
         let child = self
             .command(&["serve"])
             .env("BIND_ADDR", format!("127.0.0.1:{port}"))
+            .envs(vars.iter().copied())
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(&log).unwrap())
             .spawn()
@@ -1015,6 +1023,135 @@ async fn check_writes(w: &World, rep: &mut Report) {
     }
 }
 
+// ---------- MCP（/mcp） ----------
+
+/// /mcp に JSON-RPC を1つ送る。応答は（状態コード、本文の JSON、WWW-Authenticate）
+async fn mcp_raw(base: &str, token: Option<&str>, msg: &Value, extra: &[(&str, &str)]) -> (u16, Value, String) {
+    let mut rq = reqwest::Client::new()
+        .post(format!("{base}/mcp"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-06-18");
+    if let Some(t) = token {
+        rq = rq.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    for (k, v) in extra {
+        rq = rq.header(*k, *v);
+    }
+    let res = rq.body(msg.to_string()).send().await.expect("/mcp への送信");
+    let st = res.status().as_u16();
+    let www = res.headers().get(header::WWW_AUTHENTICATE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let text = res.text().await.unwrap_or_default();
+    (st, serde_json::from_str(&text).unwrap_or(Value::String(text)), www)
+}
+
+fn rpc(method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
+}
+
+/// 道具を呼ぶ。（失敗したか、本文）。道具の表に無い道具は JSON-RPC のエラーになるので、それも失敗に数える
+async fn mcp_tool(base: &str, token: &str, name: &str, args: Value) -> (bool, String) {
+    let (st, v, _) = mcp_raw(base, Some(token), &rpc("tools/call", json!({ "name": name, "arguments": args })), &[]).await;
+    assert_eq!(st, 200, "tools/call {name}: {v}");
+    if !v["error"].is_null() {
+        return (true, v["error"].to_string());
+    }
+    let text = v["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
+    (v["result"]["isError"].as_bool().unwrap_or(false), text)
+}
+
+/// /mcp（HTTP の MCP）：見える範囲は /api/v1/ と同じ。読み取りトークンでは書き込みの道具が出ない。
+/// トークンなし・失効は 401、Cookie 付き・他の Origin・他の Host は断る。MCP_ENABLED が無ければ 404
+async fn check_mcp(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
+    const WRITE_TOOLS: [&str; 4] = ["create_page", "reply", "move_page", "trash_page"];
+    let trashed: HashSet<usize> = [fx.idx("tr"), fx.idx("tr_child")].into();
+    let base = w.base.as_str();
+    for r in [Role::Outsider, Role::Insider, Role::Owner, Role::Admin] {
+        for scope in ["read", "write"] {
+            let (_, tok) = make_token(w, r, scope).await;
+            let tag = |what: &str| format!("MCP {r:?} {scope}トークン {what}");
+            let init = rpc(
+                "initialize",
+                json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "access-matrix", "version": "0" } }),
+            );
+            let (st, v, _) = mcp_raw(base, Some(&tok), &init, &[]).await;
+            let instr = v["result"]["instructions"].as_str().unwrap_or("");
+            let want_word = if scope == "read" { "読み取りだけ" } else { "読み書き" };
+            rep.eq(tag("initialize"), (st, instr.contains(want_word)), (200, true));
+            let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+            let (st, _, _) = mcp_raw(base, Some(&tok), &note, &[]).await;
+            rep.eq(tag("notifications/initialized"), st, 202);
+            let (st, v, _) = mcp_raw(base, Some(&tok), &rpc("tools/list", json!({})), &[]).await;
+            let names: Vec<String> =
+                v["result"]["tools"].as_array().into_iter().flatten().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
+            rep.eq(tag("tools/list"), (st, names.iter().any(|n| n == "search_pages")), (200, true));
+            for wt in WRITE_TOOLS {
+                rep.eq(tag(&format!("道具の表に {wt}")), names.iter().any(|n| n == wt), scope == "write");
+            }
+            let mut parent = None;
+            for (i, f) in fx.0.iter().enumerate() {
+                if trashed.contains(&i) {
+                    continue;
+                }
+                let lv = fx.visible(i, r);
+                let tag = |what: &str| format!("MCP {r:?} {scope}トークン {what} {}", f.key);
+                let (err, text) = mcp_tool(base, &tok, "get_page", json!({ "id": f.id })).await;
+                rep.eq(tag("get_page"), (err, text.contains(&format!("mk{}x", f.key))), (!lv, lv));
+                let (_, text) = mcp_tool(base, &tok, "search_pages", json!({ "query": format!("mk{}x", f.key) })).await;
+                rep.eq(tag("search_pages"), text.contains(&format!("- #{} ", f.id)), lv);
+                if lv && parent.is_none() && f.layout == "page" && !fx.in_timeline(i) {
+                    parent = Some(f.id);
+                }
+            }
+            // 子ページの作成：書き込みトークンだけ
+            let (err, text) = mcp_tool(base, &tok, "create_page", json!({ "markdown": "# mcp child\n\nbody", "parent_id": parent })).await;
+            rep.eq(tag(&format!("create_page {text}")), err, scope == "read");
+        }
+    }
+
+    // 検索 → 読む → スレッド → 返信（作った人の書き込みトークンで、見えるタイムラインの投稿に）
+    let (_, tok) = make_token(w, Role::Owner, "write").await;
+    let post = (0..fx.0.len())
+        .find(|&i| fx.is_top_post(i) && !trashed.contains(&i) && fx.visible(i, Role::Owner))
+        .expect("作った人に見えるタイムラインの投稿");
+    let post_id = fx.0[post].id;
+    let (err, text) = mcp_tool(base, &tok, "get_thread", json!({ "id": post_id })).await;
+    rep.eq("MCP get_thread".into(), (err, text.contains(&format!("mk{}x", fx.0[post].key))), (false, true));
+    let (err, text) = mcp_tool(base, &tok, "reply", json!({ "reply_to": post_id, "markdown": "mcp からの返信 mkmcpreplyx" })).await;
+    rep.eq(format!("MCP reply {text}"), err, false);
+    let (_, text) = mcp_tool(base, &tok, "get_thread", json!({ "id": post_id })).await;
+    rep.eq("MCP 返信がスレッドに出る".into(), text.contains("mkmcpreplyx"), true);
+
+    // ゴミ箱：タイトルが違えば移さない
+    let id = w.fresh(Role::Owner, Vis::Public, None).await;
+    let (err, _) = mcp_tool(base, &tok, "trash_page", json!({ "id": id, "title": "違うタイトル" })).await;
+    let (st, _) = w.c(Role::Owner).get(&format!("/api/pages/{id}")).await;
+    rep.eq("MCP タイトル違いの trash_page".into(), (err, st), (true, 200));
+
+    // 入口での拒否
+    let list = rpc("tools/list", json!({}));
+    let (st, _, www) = mcp_raw(base, None, &list, &[]).await;
+    rep.eq("MCP トークンなし".into(), (st, www.starts_with("Bearer")), (401, true));
+    let (revoked_id, revoked) = make_token(w, Role::Owner, "read").await;
+    w.c(Role::Owner).ok(Method::DELETE, &format!("/api/me/tokens/{revoked_id}"), json!(null)).await;
+    let (st, _, _) = mcp_raw(base, Some(&revoked), &list, &[]).await;
+    rep.eq("MCP 失効したトークン".into(), st, 401);
+    let cookie = Client::login(base, "alice").await.cookie.unwrap();
+    let (st, _, _) = mcp_raw(base, Some(&tok), &list, &[("cookie", &cookie)]).await;
+    rep.eq("MCP Cookie とトークンを両方付ける".into(), st, 400);
+    let (st, _, _) = mcp_raw(base, Some(&tok), &list, &[("origin", "https://evil.example")]).await;
+    rep.eq("MCP 他の Origin".into(), st, 403);
+    let (st, _, _) = mcp_raw(base, Some(&tok), &list, &[("host", "evil.example")]).await;
+    rep.eq("MCP 他の Host".into(), st, 403);
+    let (st, _, _) = mcp_raw(base, Some(&tok), &list, &[]).await;
+    rep.eq("MCP 拒否のあとも使える".into(), st, 200);
+
+    // MCP_ENABLED が無ければ 404（SPA の index.html も返さない）
+    let off = env.serve_with(&[("MCP_ENABLED", "false")]).await;
+    let (st, _, _) = mcp_raw(&off.base, Some(&tok), &list, &[]).await;
+    rep.eq("MCP 無効".into(), st, 404);
+}
+
 #[tokio::test]
 #[ignore = "MariaDB が要る（cargo test --test access_matrix -- --ignored）"]
 async fn access_matrix() {
@@ -1044,6 +1181,7 @@ async fn access_matrix() {
     check_writes(&w, &mut rep).await;
     check_token_writes(&w, &mut rep).await;
     check_api_only_users(&w, &mut rep).await;
+    check_mcp(&env, &w, &fx, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

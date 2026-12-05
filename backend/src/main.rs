@@ -30,6 +30,7 @@ mod guest;
 mod migration;
 mod mail;
 mod maintenance;
+mod mcp;
 mod ogp;
 mod pagemd;
 mod public;
@@ -357,7 +358,9 @@ async fn serve() -> anyhow::Result<()> {
         .route("/feed.atom", get(public::site_feed))
         .route("/p/{id}/feed.atom", get(public::page_feed))
         .route("/p/{id}", get(public::page_html))
-        .layer(DefaultBodyLimit::max(4 * 1024 * 1024));
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        // MCP（HTTP）。本文の上限は rmcp が持つ
+        .merge(mcp::routes(&state));
 
     // アイコン：サイトごとの置き場所（BRANDING_DIR）にあればそれを、無ければ同梱のものを返す
     for &(name, mime) in public::BRANDING_FILES {

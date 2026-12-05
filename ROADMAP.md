@@ -234,6 +234,13 @@
   - 結合テスト：`/mcp` に JSON-RPC を送り、読み取り・書き込みトークンでの tools/list の違い、道具の呼び出し、失効したトークンの 401、他の Origin・他の Host・Cookie 付きの拒否、無効のとき 404
   - 開発用 DB で、Claude Code から HTTP でつないで「検索 → 読む → スレッド → 返信」が通る
   - stdio 版の動きが変わらない（今のテストが通る）
+- **実施**：
+  - `brikrs-mcp` を lib（道具の定義・`Backend` trait）と bin（stdio、feature `stdio`。既定で有効）に分けた。backend は `default-features = false` で lib だけを使う（reqwest などは入らない）
+  - `backend/src/mcp.rs`：rmcp の `transport-streamable-http-server`（`NeverSessionManager`、`legacy_session_mode: false`、`json_response: true`）。入口の middleware で `apitoken::authenticate` を通し、道具は `v1_router()` を `oneshot` で呼ぶ。そのとき `PreAuthenticated` を extensions に入れて、認証（DB の照会・回数制限）を繰り返さない。read は GET だけ、の判定は extensions があっても行う
+  - 道具の表は要求ごとにトークンの権限で決める。接続時の指示は initialize でトークンの持ち主と権限を入れる（initialize の無い新しい版の MCP では一般的な文）
+  - Host は PUBLIC_URL のホスト（未設定なら localhost だけ）。Origin は PUBLIC_URL と `MCP_ALLOWED_ORIGINS` だけ（一覧が空でも検査する）。本文は 4MiB まで
+  - 結合テスト（access_matrix）に `/mcp` の行を足した：4人×読み取り・書き込みトークンで initialize・tools/list・全フィクスチャーの get_page・search_pages、create_page、get_thread → reply、タイトル違いの trash_page、トークンなし（401・`WWW-Authenticate: Bearer`）・失効・Cookie 付き・他の Origin・他の Host、無効のとき 404
+  - 開発用 DB で、実物の Claude Code から HTTP（`claude mcp add --transport http … --header "Authorization: Bearer brk_…"`）でつないで動くことを確認（2026-12-06）
 
 ### 4-3 OAuth（claude.ai・Gemini のコネクタ）と `post` 権限
 

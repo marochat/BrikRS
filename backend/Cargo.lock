@@ -511,6 +511,7 @@ dependencies = [
  "axum",
  "axum-extra",
  "brikrs-core",
+ "brikrs-mcp",
  "captcha",
  "chrono",
  "cookie",
@@ -522,6 +523,7 @@ dependencies = [
  "lettre",
  "qrcode",
  "reqwest",
+ "rmcp",
  "rustls",
  "sea-orm",
  "sea-orm-migration",
@@ -530,6 +532,7 @@ dependencies = [
  "sha1",
  "sha2 0.11.1",
  "tokio",
+ "tower",
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
@@ -559,6 +562,7 @@ name = "brikrs-mcp"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "http",
  "reqwest",
  "rmcp",
  "rustls",
@@ -2565,22 +2569,31 @@ version = "3.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d"
 dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
  "futures",
+ "http",
+ "http-body",
+ "http-body-util",
  "indexmap",
  "jiff",
  "libc",
  "pastey",
  "percent-encoding",
  "pin-project-lite",
+ "rand 0.10.3",
  "rmcp-macros",
  "schemars",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sse-stream",
  "thiserror",
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tower-service",
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
@@ -3338,6 +3351,19 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
 ]
 
 [[package]]

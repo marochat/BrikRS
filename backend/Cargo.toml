@@ -14,6 +14,8 @@ default-members = [".", "crates/brikrs-core"]
 
 [dependencies]
 brikrs-core = { path = "crates/brikrs-core" }
+# サーバーの /mcp（mcp.rs）。道具の定義だけを使う（stdio 版の reqwest などは入れない）
+brikrs-mcp = { path = "crates/brikrs-mcp", default-features = false }
 anyhow = "1.0.104"
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
@@ -28,6 +30,8 @@ hex = "0.4.3"
 hmac = "0.13.0"
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
+# chrono を入れないように既定の機能を切る（brikrs-mcp と同じ）
+rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-streamable-http-server"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "charset"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sea-orm = { version = "2.0.4", default-features = false, features = ["sqlx-mysql", "runtime-tokio-rustls", "macros", "with-chrono", "with-json"] }
@@ -37,6 +41,7 @@ serde_json = "1.0.154"
 sha1 = "0.11.0"
 sha2 = "0.11.1"
 tokio = { version = "1.54.1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs", "limit", "set-header", "trace"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

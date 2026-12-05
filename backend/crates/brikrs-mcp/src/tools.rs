@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use reqwest::Method;
+use http::Method;
 use rmcp::{
     ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -13,7 +13,7 @@ use rmcp::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::api::Api;
+use crate::backend::Client;
 
 /// 書き込みトークンのときだけ出す道具
 pub const WRITE_TOOLS: &[&str] = &["create_page", "reply", "move_page", "trash_page"];
@@ -22,7 +22,7 @@ type ToolResult = Result<String, String>;
 
 #[derive(Clone)]
 pub struct BrikrsServer {
-    api: std::sync::Arc<Api>,
+    api: Client,
     instructions: String,
     tool_router: ToolRouter<Self>,
 }
@@ -216,17 +216,24 @@ fn recent_lines(items: &Value) -> String {
 
 #[tool_router]
 impl BrikrsServer {
-    pub fn new(api: Api, instructions: String, can_write: bool) -> Self {
+    pub fn new(api: Client, instructions: String, can_write: bool) -> Self {
         let mut tool_router = Self::tool_router();
         if !can_write {
             for name in WRITE_TOOLS {
                 tool_router.remove_route(name);
             }
         }
-        Self { api: std::sync::Arc::new(api), instructions, tool_router }
+        Self { api, instructions, tool_router }
     }
 
-    /// 作ったページの URL（サーバーに PUBLIC_URL が無いと /p/123 の形で返るので、BRIKRS_URL を前に付ける）
+    /// 道具の定義（名前から引く）。入力の形は権限によらないので、読み取りトークンで外す道具も含めて引ける。
+    /// サーバーの /mcp が、要求の検査（ServerHandler::get_tool）に使う
+    pub fn find_tool(name: &str) -> Option<rmcp::model::Tool> {
+        static ALL: std::sync::OnceLock<Vec<rmcp::model::Tool>> = std::sync::OnceLock::new();
+        ALL.get_or_init(|| Self::tool_router().list_all()).iter().find(|t| t.name == name).cloned()
+    }
+
+    /// 作ったページの URL（サーバーに PUBLIC_URL が無いと /p/123 の形で返るので、BRIKRS_URL があれば前に付ける）
     fn url_of(&self, v: &Value) -> String {
         let url = v["url"].as_str().unwrap_or("");
         if url.starts_with('/') { format!("{}{url}", self.api.base()) } else { url.to_string() }
@@ -379,12 +386,27 @@ mod tests {
         assert_eq!(t, "- #4 投稿\n  - #5 返信\n");
     }
 
+    struct NoBackend;
+    impl crate::backend::Backend for NoBackend {
+        fn base(&self) -> &str {
+            ""
+        }
+        fn call<'a>(
+            &'a self,
+            _: Method,
+            _: &'a str,
+            _: &'a [(&'a str, &'a str)],
+            _: Option<Value>,
+        ) -> crate::backend::BoxFuture<'a, Result<(http::StatusCode, String), String>> {
+            Box::pin(async { Err("テストでは呼ばない".to_string()) })
+        }
+    }
+
     /// MCP のやり取りを通して、出てくる道具の名前を見る（クライアントは tools/list の結果しか見ない）
     async fn listed_tools(can_write: bool) -> Vec<String> {
         use rmcp::ServiceExt;
         let (server_io, client_io) = tokio::io::duplex(64 * 1024);
-        let api = Api::new("https://example.org".into(), "brk_x".into()).unwrap();
-        let server = BrikrsServer::new(api, String::new(), can_write);
+        let server = BrikrsServer::new(Client(std::sync::Arc::new(NoBackend)), String::new(), can_write);
         tokio::spawn(async move { server.serve(server_io).await.unwrap().waiting().await });
         let client = ().serve(client_io).await.unwrap();
         let tools = client.list_all_tools().await.unwrap();

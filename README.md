@@ -37,7 +37,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 
 編集画面の wasm：`npm run dev` は、先に `npm run wasm`（[frontend/scripts/build-wasm.mjs](frontend/scripts/build-wasm.mjs)）で `backend/crates/brikrs-core-wasm` をビルドし、`frontend/src/wasm/`（Git 管理外）に置く。初めてのときは `rustup target add wasm32-unknown-unknown` と `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る。wasm-bindgen-cli の版は `backend/Cargo.lock` の wasm-bindgen と完全に同じでなければならず、Dockerfile の `WASM_BINDGEN_VERSION` も合わせる（食い違っていれば `npm run wasm` が止まって、入れるべき版を表示する）。`npm run build` を手元で走らせるときも、先に `npm run wasm` が要る（Docker のビルドでは wasm のステージが作る）。wasm は編集画面（Editor）を開いたときだけ読み込み、閲覧者には配らない。Rust 側を変えたら `npm run wasm` で作り直す（版番号が画面と違えばブラウザのコンソールに警告が出る）
 
-テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む。MCP サーバーは `cargo test -p brikrs-mcp`）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせ（API トークンの読み取り・書き込み・失効・期限切れも）を、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（20秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
+テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む。MCP サーバーは `cargo test -p brikrs-mcp`）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせ（API トークンの読み取り・書き込み・失効・期限切れ、`/mcp` も）を、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（20秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
 
 ## 初期データ（サンプルページ）
 
@@ -145,17 +145,25 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
   - 上書きは、画面の編集と同じく版番号で衝突を確かめ、編集履歴に残る（ロック中のページは作った人と管理者だけ）。**Markdown で表せないもの（文字の色・配置・データベースの列の値・埋め込みの細かい設定など）は、上書きすると失われる**。消えたものは編集履歴から戻せる
   - 失効・期限切れ・間違ったトークンは 401、読み取りトークンでの書き込みは 403、見えないページは 404。トークンごとに1分120回（`API_RATE_LIMIT`）、認証の失敗は IP ごとに15分20回（`API_AUTH_FAIL_LIMIT`）まで
   - `/api/v1/` は Cookie では使えない（Cookie とトークンを両方付けると 400）。そのため CSRF の対策は要らない。他のサイトのページから送らせることも、CORS を許していないのでできない
-- **MCP サーバー**（`brikrs-mcp`）：Claude Code・Claude デスクトップなどの MCP クライアントから、BrikRS を調べる・書き込む道具として使う。手元の PC で動く小さなプログラムで、上の API トークンで `/api/v1/` を呼ぶだけ（サーバーに新しい入口は無い）
-  ```sh
-  # 入れる（Rust が要る。版はサーバーと揃える）
-  cargo install --locked --git https://github.com/marochat/BrikRS --tag v0.19.0 brikrs-mcp
-  # Claude Code に登録する（--scope user で、どのフォルダからでも使える）
-  claude mcp add brikrs --scope user -e BRIKRS_URL=https://wiki.example.org -e BRIKRS_TOKEN=brk_... -- brikrs-mcp
-  ```
+- **MCP サーバー**：Claude Code・Claude デスクトップなどの MCP クライアントから、BrikRS を調べる・書き込む道具として使う。つなぎ方は2通りで、道具はどちらも同じ
+  - **サーバーの `/mcp`**（HTTP、`MCP_ENABLED=true` のときだけ）：手元に何も入れずに、URL と API トークンでつなぐ
+    ```sh
+    claude mcp add --transport http brikrs --scope user https://wiki.example.org/mcp --header "Authorization: Bearer brk_..."
+    ```
+    - 中では `/api/v1/` を同じプロセスの中で呼ぶので、見える範囲・回数制限・ログは `/api/v1/` と同じ。セッションを持たず（サーバーのメモリに何も残さない）、JSON で返す（SSE を使わない）
+    - Host が `PUBLIC_URL` のホストの要求だけを受け付ける（未設定なら localhost だけ）。`Origin` が付いていれば、`PUBLIC_URL` と `MCP_ALLOWED_ORIGINS`（カンマ区切り）に無いものは 403（ブラウザからの DNS リバインディング対策）。Cookie が付いていれば 400、トークンが無い・使えなければ 401。無効のときは 404
+    - claude.ai・Gemini のコネクタ（OAuth が要る）は、まだ使えない（ROADMAP 4-3）
+  - **手元の stdio のプログラム**（`brikrs-mcp`）：手元の PC で動く小さなプログラムで、上の API トークンで `/api/v1/` を呼ぶだけ（サーバーの `/mcp` を有効にしなくてよい）
+    ```sh
+    # 入れる（Rust が要る。版はサーバーと揃える）
+    cargo install --locked --git https://github.com/marochat/BrikRS --tag v0.19.0 brikrs-mcp
+    # Claude Code に登録する（--scope user で、どのフォルダからでも使える）
+    claude mcp add brikrs --scope user -e BRIKRS_URL=https://wiki.example.org -e BRIKRS_TOKEN=brk_... -- brikrs-mcp
+    ```
+    - BRIKRS_URL は https だけ（http は localhost だけ。トークンを平文で流さないため）。転送（リダイレクト）には従わない。起動時に `/api/v1/me` でトークンを確かめ、使えなければ理由を出して終わる
   - Claude デスクトップは `claude_desktop_config.json` の `mcpServers` に `{"brikrs": {"command": "<brikrs-mcp の場所>", "env": {"BRIKRS_URL": "...", "BRIKRS_TOKEN": "brk_..."}}}` を足す
   - 道具：読み取りは `search_pages`・`get_page`・`list_pages`（木の形。タイムラインの投稿は件数だけ、`include_posts` で全部）・`get_thread`・`recent_changes`。書き込みは `create_page`・`reply`・`move_page`・`trash_page` で、**書き込みトークンのときだけ出る**（読み取りトークンなら AI は書き込めない）。既存ページの上書きは、Markdown で表せないものが消えるので道具にしていない
   - `trash_page` は、消すページのタイトルも渡す決まりで、今のタイトルと違えば何もしない（id の取り違え防止）。説明文で「1ページずつ利用者に確認してから」と指示している。消したものは画面のゴミ箱から戻せる
-  - BRIKRS_URL は https だけ（http は localhost だけ。トークンを平文で流さないため）。転送（リダイレクト）には従わない。起動時に `/api/v1/me` でトークンを確かめ、使えなければ理由を出して終わる
 - **定期的な掃除**（6時間ごと。`brikrs maintenance` で手動実行も可）：古いゴミ箱のページ、上限を超えた履歴、どのページ・履歴・スニペットからも使われていない画像（アップロードから24時間以上経ったもの）、期限切れのセッション。日数と件数は `TRASH_RETENTION_DAYS` / `REVISION_KEEP` で変更でき、0 で無効
 
 ## 設計メモ
@@ -265,7 +273,7 @@ backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（
   （testdata/urls.json）     URL の判定の例（cargo test と frontend の npm test が読む）
   youtube.rs, gmaps.rs, tweet.rs  埋め込みの URL の解析と値の検査
 backend/crates/brikrs-core-wasm/  brikrs-core を編集画面から呼ぶための wasm の薄いラッパー（wasm-bindgen）
-backend/crates/brikrs-mcp/   MCP サーバー（stdio、手元の PC で動かす）。API トークンで /api/v1/ を呼ぶ（rmcp）
+backend/crates/brikrs-mcp/   MCP の道具の定義（lib。サーバーの /mcp と共用）と、手元の PC で動かす stdio のサーバー（bin）。API トークンで /api/v1/ を呼ぶ（rmcp）
 backend/tests/               閲覧権限・API トークンの結合テスト（MariaDB が要る）
 frontend/src/
   api.ts, router.ts, App.tsx

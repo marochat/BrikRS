@@ -1,10 +1,13 @@
-//! BrikRS の /api/v1/ を API トークンで呼ぶ部分
+//! stdio 版：BrikRS の /api/v1/ を、手元の PC から API トークンで呼ぶ
 
 use std::{sync::Arc, time::Duration};
 
-use reqwest::{Client, Method, RequestBuilder, StatusCode};
+use http::{Method, StatusCode};
+use reqwest::Client as Http;
 use serde_json::Value;
 use url::Url;
+
+use crate::backend::{Backend, BoxFuture};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -12,7 +15,7 @@ pub struct Api {
     /// 末尾の / を除いた BrikRS の URL（例：https://wiki.example.org）
     base: String,
     token: String,
-    http: Client,
+    http: Http,
 }
 
 /// BRIKRS_URL を確かめる。トークンを平文で流さないように、http は自分の PC（localhost）だけ
@@ -45,27 +48,9 @@ fn tls_config() -> rustls::ClientConfig {
         .with_no_client_auth()
 }
 
-/// サーバーが返したエラーを、AI が読んで次の手を決められる文にする
-fn error_message(status: StatusCode, body: &str) -> String {
-    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let msg = v["error"].as_str().unwrap_or("").to_string();
-    match status {
-        StatusCode::UNAUTHORIZED => "API トークンが使えません（失効・期限切れ）。BrikRS の「アカウント」でトークンを確かめてください".into(),
-        StatusCode::FORBIDDEN if msg.is_empty() => "この操作をする権限がありません".into(),
-        StatusCode::NOT_FOUND => "ページが見つかりません（無いか、見る権限がありません）".into(),
-        StatusCode::CONFLICT => format!(
-            "他の人が先にページを更新しました（今の版 {}、{} が {} に更新）。読み直してからやり直してください",
-            v["version"], v["updated_by"].as_str().unwrap_or("?"), v["updated_at"].as_str().unwrap_or("?")
-        ),
-        StatusCode::TOO_MANY_REQUESTS => "回数制限にかかりました。しばらく待ってからやり直してください".into(),
-        _ if !msg.is_empty() => msg,
-        _ => format!("BrikRS がエラーを返しました（{status}）"),
-    }
-}
-
 impl Api {
     pub fn new(base: String, token: String) -> anyhow::Result<Self> {
-        let http = Client::builder()
+        let http = Http::builder()
             .tls_backend_preconfigured(tls_config())
             // 別のサイトへ転送されてトークンを渡さないように、転送には従わない
             .redirect(reqwest::redirect::Policy::none())
@@ -74,46 +59,40 @@ impl Api {
             .build()?;
         Ok(Self { base, token, http })
     }
+}
 
-    pub fn base(&self) -> &str {
+impl Backend for Api {
+    fn base(&self) -> &str {
         &self.base
     }
 
-    fn req(&self, method: Method, path: &str) -> RequestBuilder {
-        self.http.request(method, format!("{}/api/v1{path}", self.base)).bearer_auth(&self.token)
-    }
-
-    async fn send(&self, rb: RequestBuilder) -> Result<String, String> {
-        let res = rb.send().await.map_err(|e| {
-            if e.is_timeout() {
-                "BrikRS から応答がありません（時間切れ）".to_string()
-            } else {
-                format!("BrikRS につながりません：{e}")
+    fn call<'a>(
+        &'a self,
+        method: Method,
+        path: &'a str,
+        query: &'a [(&'a str, &'a str)],
+        body: Option<Value>,
+    ) -> BoxFuture<'a, Result<(StatusCode, String), String>> {
+        Box::pin(async move {
+            let mut rb = self
+                .http
+                .request(method, format!("{}/api/v1{path}", self.base))
+                .bearer_auth(&self.token)
+                .query(query);
+            if let Some(b) = body {
+                rb = rb.json(&b);
             }
-        })?;
-        let status = res.status();
-        let body = res.text().await.map_err(|e| format!("応答を読めません：{e}"))?;
-        if status.is_success() {
-            Ok(body)
-        } else if status.is_redirection() {
-            Err("BrikRS が別の場所へ転送しようとしました。BRIKRS_URL を確かめてください（http と https、末尾のパスなど）".into())
-        } else {
-            Err(error_message(status, &body))
-        }
-    }
-
-    pub async fn get_text(&self, path: &str, query: &[(&str, &str)]) -> Result<String, String> {
-        self.send(self.req(Method::GET, path).query(query)).await
-    }
-
-    pub async fn get_json(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, String> {
-        let body = self.get_text(path, query).await?;
-        serde_json::from_str(&body).map_err(|e| format!("応答が JSON ではありません：{e}"))
-    }
-
-    pub async fn send_json(&self, method: Method, path: &str, body: &Value) -> Result<Value, String> {
-        let body = self.send(self.req(method, path).json(body)).await?;
-        serde_json::from_str(&body).map_err(|e| format!("応答が JSON ではありません：{e}"))
+            let res = rb.send().await.map_err(|e| {
+                if e.is_timeout() {
+                    "BrikRS から応答がありません（時間切れ）".to_string()
+                } else {
+                    format!("BrikRS につながりません：{e}")
+                }
+            })?;
+            let status = res.status();
+            let text = res.text().await.map_err(|e| format!("応答を読めません：{e}"))?;
+            Ok((status, text))
+        })
     }
 }
 
@@ -133,12 +112,5 @@ mod tests {
         assert!(check_base_url("https://user:pw@wiki.example.org").is_err());
         assert!(check_base_url("https://wiki.example.org/?a=1").is_err());
         assert!(check_base_url("wiki.example.org").is_err());
-    }
-
-    #[test]
-    fn conflict_message_has_version() {
-        let m = error_message(StatusCode::CONFLICT, r#"{"id":1,"version":5,"updated_by":"alice","updated_at":"2026-12-06T00:00:00Z"}"#);
-        assert!(m.contains("版 5") && m.contains("alice"), "{m}");
-        assert_eq!(error_message(StatusCode::BAD_REQUEST, r#"{"error":"だめ"}"#), "だめ");
     }
 }

@@ -60,70 +60,87 @@ fn failures() -> &'static WindowLimiter {
 }
 
 /// トークンで認証した要求
+#[derive(Clone)]
 pub struct TokenUser {
     pub user: user::Model,
     pub token: api_token::Model,
 }
 
+/// /mcp（mcp.rs）で先に認証した要求を、同じプロセスの中から /api/v1/ に渡すときに付ける。
+/// 要求の extensions は HTTP で外から入れられないので、これがあれば認証（DB の照会・回数の数え直し）を繰り返さない。
+/// 権限（read は GET だけ）の判定は、これがあっても行う
+#[derive(Clone)]
+pub struct PreAuthenticated(pub TokenUser);
+
 impl FromRequestParts<AppState> for TokenUser {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
-        let ip = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(addr)| client_ip(*addr, &parts.headers, state.trust_proxy))
-            .unwrap_or_default();
-        let fail_key = format!("ip:{ip}");
-        if !failures().check(&fail_key) {
-            return Err(AppError::TooManyRequests);
-        }
-        if CookieJar::from_headers(&parts.headers).get(SESSION_COOKIE).is_some() {
-            return Err(AppError::BadRequest(
-                "/api/v1/ はトークンで使います。ログインの Cookie を一緒に送らないでください".into(),
-            ));
-        }
-        let Some(auth) = parts.headers.get(header::AUTHORIZATION) else {
-            return Err(AppError::InvalidToken);
+        let tu = match parts.extensions.remove::<PreAuthenticated>() {
+            Some(PreAuthenticated(tu)) => tu,
+            None => authenticate(parts, state).await?,
         };
-        let token = auth
-            .to_str()
-            .ok()
-            // 方式名（Bearer）は大文字小文字を区別しない（RFC 9110）
-            .and_then(|v| v.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, t)| t.trim())
-            .filter(|t| t.starts_with(PREFIX) && t.len() <= 200);
-        let found = match token {
-            Some(t) => api_token::Entity::find()
-                .filter(api_token::Column::TokenHash.eq(sha256_hex(t)))
-                .one(&state.db)
-                .await?,
-            None => None,
-        };
-        let now = Utc::now();
-        // 無い・失効した・期限切れは、どれも同じ 401（どれだったかを知らせない）
-        let Some(tok) = found.filter(|t| t.revoked_at.is_none() && t.expires_at.is_none_or(|e| e > now)) else {
-            failures().hit(&fail_key);
-            return Err(AppError::InvalidToken);
-        };
-        let Some(u) = user::Entity::find_by_id(tok.user_id).one(&state.db).await? else {
-            failures().hit(&fail_key);
-            return Err(AppError::InvalidToken);
-        };
-        if !per_token().allow(&tok.id.to_string()) {
-            return Err(AppError::TooManyRequests);
-        }
-        if !matches!(parts.method, Method::GET | Method::HEAD) && tok.scope != WRITE {
+        if !matches!(parts.method, Method::GET | Method::HEAD) && tu.token.scope != WRITE {
             return Err(AppError::Forbidden);
         }
-        if tok.last_used_at.is_none_or(|t| now - t >= TOUCH_INTERVAL) {
-            let mut am: api_token::ActiveModel = tok.clone().into();
-            am.last_used_at = Set(Some(now));
-            am.update(&state.db).await?;
-        }
-        Ok(TokenUser { user: u, token: tok })
+        Ok(tu)
     }
+}
+
+/// トークンを確かめる（Cookie との併用・回数制限を含む）。権限（read / write）と要求のメソッドは見ない。
+/// /api/v1/ では上の FromRequestParts から、/mcp（どの権限でも POST で話す）では mcp.rs から呼ぶ
+pub async fn authenticate(parts: &Parts, state: &AppState) -> AppResult<TokenUser> {
+    let ip = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| client_ip(*addr, &parts.headers, state.trust_proxy))
+        .unwrap_or_default();
+    let fail_key = format!("ip:{ip}");
+    if !failures().check(&fail_key) {
+        return Err(AppError::TooManyRequests);
+    }
+    if CookieJar::from_headers(&parts.headers).get(SESSION_COOKIE).is_some() {
+        return Err(AppError::BadRequest(
+            "/api/v1/ と /mcp はトークンで使います。ログインの Cookie を一緒に送らないでください".into(),
+        ));
+    }
+    let Some(auth) = parts.headers.get(header::AUTHORIZATION) else {
+        return Err(AppError::InvalidToken);
+    };
+    let token = auth
+        .to_str()
+        .ok()
+        // 方式名（Bearer）は大文字小文字を区別しない（RFC 9110）
+        .and_then(|v| v.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, t)| t.trim())
+        .filter(|t| t.starts_with(PREFIX) && t.len() <= 200);
+    let found = match token {
+        Some(t) => api_token::Entity::find()
+            .filter(api_token::Column::TokenHash.eq(sha256_hex(t)))
+            .one(&state.db)
+            .await?,
+        None => None,
+    };
+    let now = Utc::now();
+    // 無い・失効した・期限切れは、どれも同じ 401（どれだったかを知らせない）
+    let Some(tok) = found.filter(|t| t.revoked_at.is_none() && t.expires_at.is_none_or(|e| e > now)) else {
+        failures().hit(&fail_key);
+        return Err(AppError::InvalidToken);
+    };
+    let Some(u) = user::Entity::find_by_id(tok.user_id).one(&state.db).await? else {
+        failures().hit(&fail_key);
+        return Err(AppError::InvalidToken);
+    };
+    if !per_token().allow(&tok.id.to_string()) {
+        return Err(AppError::TooManyRequests);
+    }
+    if tok.last_used_at.is_none_or(|t| now - t >= TOUCH_INTERVAL) {
+        let mut am: api_token::ActiveModel = tok.clone().into();
+        am.last_used_at = Set(Some(now));
+        am.update(&state.db).await?;
+    }
+    Ok(TokenUser { user: u, token: tok })
 }
 
 #[cfg(test)]
