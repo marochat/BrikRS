@@ -68,6 +68,17 @@ async fn connect() -> anyhow::Result<DatabaseConnection> {
     Ok(db)
 }
 
+/// CSP。frame-src（埋め込みの iframe を許すオリジン）は埋め込みの登録表（brikrs_core::embed）から作る
+fn content_security_policy() -> String {
+    format!(
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self'; \
+         frame-src {}; \
+         object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+        brikrs_core::embed::frame_src()
+    )
+}
+
 const USAGE: &str = "\
 使い方:
   brikrs [serve]                                サーバーを起動（起動時にマイグレーションも実行）
@@ -359,22 +370,16 @@ async fn serve() -> anyhow::Result<()> {
     }
 
     let security_headers = [
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::X_FRAME_OPTIONS, "DENY"),
-        (header::REFERRER_POLICY, "strict-origin-when-cross-origin"),
+        (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+        (header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
+        (header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin")),
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self'; \
-             frame-src https://www.youtube-nocookie.com https://www.google.com https://platform.twitter.com; \
-             object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+            HeaderValue::from_str(&content_security_policy()).expect("CSP は ASCII だけ"),
         ),
     ];
     for (name, value) in security_headers {
-        app = app.layer(SetResponseHeaderLayer::if_not_present(
-            HeaderName::from(name),
-            HeaderValue::from_static(value),
-        ));
+        app = app.layer(SetResponseHeaderLayer::if_not_present(HeaderName::from(name), value));
     }
 
     let app = app.layer(TraceLayer::new_for_http()).with_state(state);
@@ -391,4 +396,19 @@ async fn serve() -> anyhow::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn csp_is_unchanged() {
+        // 0.16.5 まで main.rs に直書きしていた CSP と同じ（frame-src を登録表から作るようにした）
+        assert_eq!(
+            super::content_security_policy(),
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' https: data: blob:; font-src 'self' data:; connect-src 'self'; \
+             frame-src https://www.youtube-nocookie.com https://www.google.com https://platform.twitter.com; \
+             object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+        );
+    }
 }

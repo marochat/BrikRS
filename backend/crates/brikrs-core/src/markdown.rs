@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
 
-use crate::{gmaps, plaintext, tweet, youtube};
+use crate::{embed, plaintext};
 
 // ---------- Markdown → ブロック ----------
 
@@ -92,18 +92,10 @@ fn only_url(inline: &[Value]) -> Option<&str> {
 }
 
 /// URL だけの段落を埋め込み（YouTube・X の投稿・Google マップ）にする
+/// URL だけの段落を、埋め込み（YouTube・X の投稿・Google マップなど。embed::EMBEDS）にする
 fn embed_block(new_id: NewId, inline: &[Value]) -> Option<Value> {
-    let url = only_url(inline)?;
-    if let Some(id) = youtube::video_id(url) {
-        return Some(block(new_id, "youtube", json!({ "videoId": id }), json!([]), vec![]));
-    }
-    // ID そのもの（数字だけの段落）は投稿にしない
-    if let Some(id) = tweet::tweet_id(url).filter(|_| url.contains('/')) {
-        return Some(block(new_id, "tweet", json!({ "tweetId": id }), json!([]), vec![]));
-    }
-    let m = gmaps::parse(url)?;
-    let props = json!({ "mapsPb": m.pb, "mapsMid": m.mid, "mapsQ": m.q, "mapsLl": m.ll, "mapsZoom": m.zoom });
-    Some(block(new_id, "googleMap", props, json!([]), vec![]))
+    let (kind, props) = embed::from_url(only_url(inline)?)?;
+    Some(block(new_id, kind, props, json!([]), vec![]))
 }
 
 /// Markdown を BlockNote のブロック配列にする。new_id はブロックの id を作る関数
@@ -370,6 +362,8 @@ fn write_blocks(blocks: &Value, indent: &str, titles: &HashMap<i32, String>, out
         };
         let mut child_indent = format!("{indent}  ");
         match t {
+            // 埋め込み（Web ブックマーク・Gist・YouTube・X の投稿・Google マップなど）は登録表の決まりで
+            _ if let Some(e) = embed::find(t) => (e.to_markdown)(props, &body, indent, out),
             "heading" => {
                 let n = props["level"].as_u64().unwrap_or(1).clamp(1, 6) as usize;
                 out.push_str(&line(&format!("{} ", "#".repeat(n)), &body));
@@ -405,75 +399,6 @@ fn write_blocks(blocks: &Value, indent: &str, titles: &HashMap<i32, String>, out
                 let name = cap.or(props["name"].as_str()).unwrap_or("");
                 let bang = if t == "image" { "!" } else { "" };
                 out.push_str(&format!("{indent}{bang}[{name}]({url})\n"));
-            }
-            "bookmark" => {
-                let url = props["url"].as_str().unwrap_or("");
-                let title = props["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(url);
-                out.push_str(&format!("{indent}[{title}]({url})\n"));
-            }
-            "linkCard" => {
-                // linkCard はタイトルを props ではなく content（インライン）に持つ
-                let url = props["url"].as_str().unwrap_or("");
-                let title = if body.trim().is_empty() { url } else { body.trim() };
-                out.push_str(&format!("{indent}[{title}]({url})\n"));
-            }
-            "gist" => {
-                // リンクと、各ファイルをコードブロックで（読み出した側で中身も読めるように）
-                let url = props["url"].as_str().unwrap_or("");
-                let desc = props["description"].as_str().filter(|s| !s.is_empty()).unwrap_or("Gist");
-                out.push_str(&format!("{indent}[{desc}]({url})\n"));
-                for f in plaintext::gist_files(Some(props)) {
-                    let name = f["name"].as_str().unwrap_or("");
-                    let src = f["content"].as_str().unwrap_or("");
-                    let fence = if src.contains("```") { "````" } else { "```" };
-                    out.push_str(&format!("\n{indent}{fence}\n"));
-                    for l in src.lines() {
-                        out.push_str(&format!("{indent}{l}\n"));
-                    }
-                    out.push_str(&format!("{indent}{fence}\n{indent}（{name}）\n"));
-                }
-            }
-            "youtube" => {
-                if let Some(id) = props["videoId"].as_str().filter(|s| !s.is_empty()) {
-                    out.push_str(&format!("{indent}[YouTube](https://www.youtube.com/watch?v={id})\n"));
-                }
-            }
-            "tweet" => {
-                // 本文を引用で、その後ろに投稿へのリンク（取り込むと tweet ブロックに戻る）
-                if let Some(id) = props["tweetId"].as_str().filter(|s| !s.is_empty()) {
-                    let handle = props["tweetHandle"].as_str().unwrap_or("");
-                    let body = props["body"].as_str().unwrap_or("").trim();
-                    if !body.is_empty() {
-                        let author = props["author"].as_str().unwrap_or("");
-                        let date = props["date"].as_str().unwrap_or("");
-                        let who = match (author.is_empty(), handle.is_empty()) {
-                            (false, false) => format!("{author} (@{handle})"),
-                            (false, true) => author.to_string(),
-                            (true, false) => format!("@{handle}"),
-                            (true, true) => String::new(),
-                        };
-                        let sign = [who.as_str(), date].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
-                        let quote = if sign.is_empty() { body.to_string() } else { format!("{body}\n\n— {sign}") };
-                        for l in quote.lines() {
-                            out.push_str(&format!("{indent}> {l}\n"));
-                        }
-                        out.push('\n');
-                    }
-                    out.push_str(&format!("{indent}[X の投稿]({})\n", tweet::status_url(id, handle)));
-                }
-            }
-            "googleMap" => {
-                let get = |k: &str| props[k].as_str().unwrap_or("").to_string();
-                let m = gmaps::MapProps {
-                    pb: get("mapsPb"),
-                    mid: get("mapsMid"),
-                    q: get("mapsQ"),
-                    ll: get("mapsLl"),
-                    zoom: get("mapsZoom"),
-                };
-                if let Some(url) = gmaps::open_url(&m) {
-                    out.push_str(&format!("{indent}[Google マップ]({url})\n"));
-                }
             }
             "formula" => {
                 let f = props["formula"].as_str().unwrap_or("");

@@ -55,18 +55,6 @@ pub fn is_zoom(s: &str) -> bool {
 }
 
 /// props のキーが地図のものなら、その値が正しい形か（地図のキーでなければ None）。空は常に可
-pub fn check_prop(key: &str, s: &str) -> Option<bool> {
-    let f: fn(&str) -> bool = match key {
-        "mapsPb" => is_pb,
-        "mapsMid" => is_mid,
-        "mapsQ" => is_q,
-        "mapsLl" => is_ll,
-        "mapsZoom" => is_zoom,
-        _ => return None,
-    };
-    Some(s.is_empty() || f(s))
-}
-
 fn is_google_host(h: &str) -> bool {
     matches!(
         h,
@@ -230,14 +218,5 @@ mod tests {
             let m = parse(u).unwrap();
             assert_eq!(parse(&open_url(&m).unwrap()).unwrap(), m, "{u}");
         }
-    }
-
-    #[test]
-    fn checks_props() {
-        assert_eq!(check_prop("mapsZoom", "22"), Some(false));
-        assert_eq!(check_prop("mapsLl", "91,0"), Some(false));
-        assert_eq!(check_prop("mapsQ", ""), Some(true));
-        assert_eq!(check_prop("mapsPb", "!1m2\"><script>"), Some(false));
-        assert_eq!(check_prop("title", "x"), None);
     }
 }

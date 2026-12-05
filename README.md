@@ -141,6 +141,8 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
   - 祖先で範囲を限ったページを別の親へ移すと見える人が増えることがあるので、親を変えられるのはそのページを作った人と管理者だけ。見えないページ（他の人の下書きなど）を子孫に含むページは、ゴミ箱へ移せない・完全に削除できない（管理者は除く）
   - 公開範囲を限ったページの画像は、URL を知っていれば見られる（保存名は推測できないランダム。下書きと同じ）
 - **ロック**（`pages.is_locked`）：見られる人は編集もできる、という今までの決まりの例外。編集の判定は `ensure_editable`（本文の更新・設定・版の復元）、移動・ゴミ箱の判定は `ensure_unlocked`（`move_to`・`trash_page` の中なので API と CLI の両方に効く）。ロックしたページはゴミ箱に入らないので、ゴミ箱の復元・完全な削除では見ない
+- **埋め込みの登録表**（`backend/crates/brikrs-core/src/embed.rs` の `EMBEDS`）：埋め込みの種類ごとに、保存時に検査する値（props のキーと検査関数）、CSP の `frame-src` に足す宛先、URL だけの段落から作るブロック（Markdown の取り込み）、Markdown への書き出し、検索用テキストを1か所に持つ。sanitize・plaintext・markdown とサーバーの CSP はこの表を引く。Gist・Web ブックマークの取得（GitHub API・OGP）はサーバー側（`backend/src/api`）に残し、表には値の扱いだけを置く
+  - 埋め込みを足すときは、`EMBEDS` に1行（と URL の解析・値の検査の関数）、取り込みの URL を `URL_CASES` に、フロントエンドのブロック定義（`frontend/src/components/Editor.tsx`・`BlockView.tsx`）を足す。props のキーと種類の名前は、すべての埋め込みで重ならないようにする（テストで確かめている）
 
 ## セキュリティ
 
@@ -215,6 +217,7 @@ backend/src/
 backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（サーバーとブラウザの wasm で共有する予定）
   sanitize.rs, plaintext.rs  ブロック JSON の URL 検査、検索用テキストの抽出
   refs.rs, markdown.rs       本文からの参照（ページリンク・画像）の抽出、Markdown ⇔ ブロック JSON の変換
+  embed.rs                   埋め込みの登録表（値の検査・frame-src・Markdown・検索用テキスト）
   youtube.rs, gmaps.rs, tweet.rs  埋め込みの URL の解析と値の検査
 backend/tests/               閲覧権限の結合テスト（MariaDB が要る）
 frontend/src/

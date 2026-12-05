@@ -7,9 +7,11 @@
 //! - plaintext：検索用のテキストの取り出し
 //! - refs：本文からの参照（ページリンク・画像）の取り出し
 //! - markdown：Markdown とブロック JSON の相互変換
+//! - embed：埋め込みの登録表（保存時の検査・CSP の frame-src・Markdown・検索用テキストを1項目に）
 //! - youtube・gmaps・tweet：埋め込みの URL の解析と値の検査
 //! - html：HTML の文字参照の解読
 
+pub mod embed;
 pub mod gmaps;
 pub mod html;
 pub mod markdown;

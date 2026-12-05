@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::embed;
+
 pub fn extract(blocks: &Value) -> String {
     let mut out = String::new();
     walk(blocks, &mut out);
@@ -28,48 +30,10 @@ fn walk(v: &Value, out: &mut String) {
             if let Some(Value::String(s)) = map.get("text") {
                 out.push_str(s);
             }
-            // Web ブックマークは文字が props にしかないので、タイトルと説明を拾う
-            if map.get("type").and_then(Value::as_str) == Some("bookmark") {
-                let props = map.get("props");
-                for key in ["title", "description"] {
-                    if let Some(s) = props.and_then(|p| p.get(key)).and_then(Value::as_str) {
-                        out.push_str(s);
-                        out.push('\n');
-                    }
-                }
-            }
-            // Gist も説明とファイル（名前・内容）が props にしかない。ファイルは JSON 文字列で持っている
-            if map.get("type").and_then(Value::as_str) == Some("gist") {
-                let props = map.get("props");
-                if let Some(s) = props.and_then(|p| p.get("description")).and_then(Value::as_str) {
-                    out.push_str(s);
-                    out.push('\n');
-                }
-                for f in gist_files(props) {
-                    for key in ["name", "content"] {
-                        if let Some(s) = f.get(key).and_then(Value::as_str) {
-                            out.push_str(s);
-                            out.push('\n');
-                        }
-                    }
-                }
-            }
-            // X の投稿も投稿者と本文が props にしかない
-            if map.get("type").and_then(Value::as_str) == Some("tweet") {
-                let props = map.get("props");
-                for key in ["author", "tweetHandle", "body"] {
-                    if let Some(s) = props.and_then(|p| p.get(key)).and_then(Value::as_str) {
-                        out.push_str(s);
-                        out.push('\n');
-                    }
-                }
-            }
-            // Google マップは場所の名前（座標だけのときは座標）が props にしかない
-            if map.get("type").and_then(Value::as_str) == Some("googleMap") {
-                if let Some(s) = map.get("props").and_then(|p| p.get("mapsQ")).and_then(Value::as_str) {
-                    out.push_str(s);
-                    out.push('\n');
-                }
+            // 埋め込み（Web ブックマーク・Gist・X の投稿・Google マップ）は文字が props にしかないので、
+            // 登録表の決まりで拾う
+            if let (Some(e), Some(props)) = (map.get("type").and_then(Value::as_str).and_then(embed::find), map.get("props")) {
+                (e.search)(props, out);
             }
             // 数式も LaTeX が props にしかないので拾う（ブロック・インラインとも）
             if matches!(map.get("type").and_then(Value::as_str), Some("formula") | Some("inlineFormula")) {
@@ -93,15 +57,6 @@ fn walk(v: &Value, out: &mut String) {
         }
         _ => {}
     }
-}
-
-/// gist ブロックの props.files（JSON 文字列）を読む。読めなければ空
-pub fn gist_files(props: Option<&Value>) -> Vec<Value> {
-    props
-        .and_then(|p| p.get("files"))
-        .and_then(Value::as_str)
-        .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

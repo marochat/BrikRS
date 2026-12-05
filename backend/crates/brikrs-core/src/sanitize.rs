@@ -3,12 +3,12 @@
 //! 表示側は BlockNote(ProseMirror) が DOM を組み立てるため生 HTML は解釈されないが、
 //! リンクや画像の URL に `javascript:` などを仕込まれる余地は残る。
 //! そこで URL を持つキーを走査し、許可したスキームだけを残す。
-//! YouTube の動画 ID（videoId）、Google マップの props（mapsPb など）、X の投稿の ID と @名前
-//! （tweetId・tweetHandle）は表示側で URL に組み立てるので、決まった形でなければ空にする。
+//! 埋め込みの props のうち表示側で URL に組み立てるもの（YouTube の videoId、Google マップの mapsPb など、
+//! X の投稿の tweetId・tweetHandle。一覧は embed::EMBEDS）は、決まった形でなければ空にする。
 
 use serde_json::Value;
 
-use crate::{gmaps, tweet, youtube::is_video_id};
+use crate::embed;
 
 /// URL として扱うキー（リンクの href、画像・ファイルブロックの url、Web ブックマークの image など）
 const URL_KEYS: &[&str] = &["href", "url", "src", "image"];
@@ -34,21 +34,11 @@ fn walk(v: &mut Value, depth: usize) -> Result<(), &'static str> {
         }
         Value::Object(map) => {
             for (k, val) in map.iter_mut() {
-                let check: Option<fn(&str) -> bool> = match k.as_str() {
-                    "videoId" => Some(is_video_id),
-                    "tweetId" => Some(tweet::is_tweet_id),
-                    "tweetHandle" => Some(tweet::is_handle),
-                    _ => None,
-                };
-                if let Some(ok) = check {
+                if let Some(ok) = embed::prop_check(k) {
                     match val {
                         // 空は「まだ設定されていない」・「@名前が分からない」で、そのまま
                         Value::String(s) if s.is_empty() || ok(s) => {}
                         _ => *val = Value::String(String::new()),
-                    }
-                } else if let Some(ok) = gmaps::check_prop(k, val.as_str().unwrap_or("")) {
-                    if !ok || !val.is_string() {
-                        *val = Value::String(String::new());
                     }
                 } else if URL_KEYS.contains(&k.as_str()) {
                     match val {
