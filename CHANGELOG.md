@@ -3,6 +3,11 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.16.6 - 2026-12-05
+
+### 内部の変更
+- 埋め込み（YouTube・Google マップ・X・Gist・Web ブックマーク・リンクカード）ごとの決まり（保存時の値の検査・CSP の `frame-src`・Markdown の書き出しと取り込み・検索用テキスト）を、共有クレートの登録表（`backend/crates/brikrs-core/src/embed.rs`）にまとめた。埋め込みを足すときに触る所が減る。画面・API の挙動、CSP の内容は変わらない
+
 ## 0.16.5 - 2026-12-05
 
 ### 内部の変更
