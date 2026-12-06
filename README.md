@@ -163,7 +163,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
   - **手元の stdio のプログラム**（`brikrs-mcp`）：手元の PC で動く小さなプログラムで、上の API トークンで `/api/v1/` を呼ぶだけ（サーバーの `/mcp` を有効にしなくてよい）
     ```sh
     # 入れる（Rust が要る。版はサーバーと揃える）
-    cargo install --locked --git https://github.com/marochat/BrikRS --tag v0.22.0 brikrs-mcp
+    cargo install --locked --git https://github.com/marochat/BrikRS --tag v0.22.1 brikrs-mcp
     # Claude Code に登録する（--scope は上と同じ）
     claude mcp add brikrs --scope user -e BRIKRS_URL=https://wiki.example.org -e BRIKRS_TOKEN=brk_... -- brikrs-mcp
     ```
