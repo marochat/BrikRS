@@ -1,4 +1,4 @@
-//! サイト全体の設定（タイトルロゴと、その下の小さな一文、ゲストコメント・リアクションの受け付け）。
+//! サイト全体の設定（タイトルロゴと、その下の小さな一文、ゲストコメント・リアクションの受け付け、sitemap.xml）。
 //! 起動時に DB から読んで AppState に持ち、管理画面で変えたらそこも書き換える（HTML を返すたびに DB を引かない）
 //!
 //! site_settings 表は (name, value) の汎用 KV。name は SiteSettings のフィールド名そのもので、読み書きは
@@ -41,6 +41,8 @@ pub struct SiteSettings {
     pub comment_captcha: String,
     /// アップロードする画像の長い辺の上限（px、"0" は縮小しない）。縮小はブラウザで行う（転送量を減らすため）
     pub image_max_px: String,
+    /// sitemap.xml にタイムラインの投稿・返信を入れるか。off / on（既定）
+    pub sitemap_posts: String,
 }
 
 pub type SharedSite = Arc<RwLock<SiteSettings>>;
@@ -59,6 +61,7 @@ impl Default for SiteSettings {
             reactions: "off".into(),
             comment_captcha: "on".into(),
             image_max_px: "0".into(),
+            sitemap_posts: "on".into(),
         }
     }
 }
@@ -74,6 +77,10 @@ impl SiteSettings {
 
     pub fn comment_captcha_on(&self) -> bool {
         self.comment_captcha == "on"
+    }
+
+    pub fn sitemap_posts_on(&self) -> bool {
+        self.sitemap_posts == "on"
     }
 
     /// フィールド名 → 値。DB の行と1対1
@@ -129,6 +136,7 @@ pub async fn update(
         reactions: req.reactions,
         comment_captcha: req.comment_captcha,
         image_max_px: req.image_max_px.trim().to_string(),
+        sitemap_posts: req.sitemap_posts,
     };
     match s.image_max_px.parse::<u32>() {
         Ok(0) => {}
@@ -141,7 +149,7 @@ pub async fn update(
             )));
         }
     }
-    for v in [&s.guest_comments, &s.reactions, &s.comment_captcha] {
+    for v in [&s.guest_comments, &s.reactions, &s.comment_captcha, &s.sitemap_posts] {
         if !SWITCHES.contains(&v.as_str()) {
             return Err(AppError::BadRequest("不明な設定値です".into()));
         }
@@ -196,7 +204,7 @@ mod tests {
         let names: Vec<_> = s.to_map().keys().cloned().collect();
         assert_eq!(
             names,
-            ["comment_captcha", "guest_comments", "image_max_px", "reactions", "tagline", "tagline_text", "title"]
+            ["comment_captcha", "guest_comments", "image_max_px", "reactions", "sitemap_posts", "tagline", "tagline_text", "title"]
         );
         assert!(!s.guest_comments_on() && !s.reactions_on() && s.comment_captcha_on());
     }

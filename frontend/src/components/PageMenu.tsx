@@ -8,6 +8,8 @@ export type PageSettings = {
   allow_guest_comments?: boolean
   allow_reactions?: boolean
   is_locked?: boolean
+  /** 予約投稿の日時（ISO）。null で取り消し */
+  publish_at?: string | null
 }
 
 type Props = {

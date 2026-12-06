@@ -1,6 +1,7 @@
 //! タイムライン：投稿の一覧・返信の木・スレッド・月別アーカイブ
 
 use super::*;
+use sea_orm::Condition;
 
 const MAX_POSTS_PER_REQUEST: u64 = 20;
 
@@ -56,7 +57,7 @@ fn month_range(month: &str, tz: i64) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     Some((utc(start), utc(next)))
 }
 
-/// タイムライン：子ページを新しい順に、本文付きで返す。
+/// タイムライン：子ページを投稿日時の新しい順に、本文付きで返す。
 /// 最初の読み込み（before なし）では、ピン留めした投稿を pinned として別に返す（posts には含めない）
 pub async fn posts(
     State(st): State<AppState>,
@@ -80,11 +81,27 @@ pub async fn posts(
             children
                 .clone()
                 .filter(page::Column::IsPinned.eq(true))
+                .order_by_desc(page::Column::CreatedAt)
                 .order_by_desc(page::Column::Id)
                 .all(&st.db)
                 .await?
         }
         _ => vec![],
+    };
+    // 続きの読み込みの位置（before の投稿の投稿日時）。見える投稿の中から探す
+    let cursor = match q.before {
+        Some(b) => {
+            let at: Option<DateTime<Utc>> = children
+                .clone()
+                .select_only()
+                .column(page::Column::CreatedAt)
+                .filter(page::Column::Id.eq(b))
+                .into_tuple()
+                .one(&st.db)
+                .await?;
+            Some((at.ok_or_else(|| AppError::BadRequest("続きの位置の投稿が見つかりません".into()))?, b))
+        }
+        None => None,
     };
     let mut query = match range {
         Some((from, to)) => children
@@ -92,10 +109,16 @@ pub async fn posts(
             .filter(page::Column::CreatedAt.lt(to)),
         None => children.filter(page::Column::IsPinned.eq(false)),
     };
-    if let Some(b) = q.before {
-        query = query.filter(page::Column::Id.lt(b));
+    // 投稿日時の新しい順（予約投稿は公開日時が投稿日時になるので、id の順とは限らない）
+    if let Some((at, b)) = cursor {
+        query = query.filter(
+            Condition::any()
+                .add(page::Column::CreatedAt.lt(at))
+                .add(Condition::all().add(page::Column::CreatedAt.eq(at)).add(page::Column::Id.lt(b))),
+        );
     }
     let mut rows = query
+        .order_by_desc(page::Column::CreatedAt)
         .order_by_desc(page::Column::Id)
         .limit(MAX_POSTS_PER_REQUEST + 1)
         .all(&st.db)
@@ -160,6 +183,7 @@ async fn with_replies(
         page::Entity::find()
             .filter(page::Column::Id.is_in(reply_ids))
             .filter(page::Column::DeletedAt.is_null())
+            .order_by_desc(page::Column::CreatedAt)
             .order_by_desc(page::Column::Id)
             .all(db)
             .await?

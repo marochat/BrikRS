@@ -35,6 +35,7 @@ mod oauth;
 mod ogp;
 mod pagemd;
 mod public;
+mod scheduled;
 mod seed;
 mod totp;
 
@@ -316,6 +317,7 @@ async fn serve() -> anyhow::Result<()> {
 
     seed::seed_if_fresh(&db, &upload_dir).await?;
     maintenance::spawn(db.clone(), upload_dir.clone(), maintenance::Config::from_env());
+    scheduled::spawn(db.clone());
     ogp::log_deny_config();
     mail::log_config();
     oauth::log_config();
@@ -356,10 +358,12 @@ async fn serve() -> anyhow::Result<()> {
     let mut app = Router::new()
         .nest("/api", api::router())
         .nest("/uploads", uploads)
-        // フィードと、共有用のタイトル・説明（OGP）入りの HTML
+        // フィード、sitemap.xml・robots.txt と、共有用のタイトル・説明（OGP）入りの HTML
         .route("/feed.atom", get(public::site_feed))
         .route("/p/{id}/feed.atom", get(public::page_feed))
         .route("/p/{id}", get(public::page_html))
+        .route("/sitemap.xml", get(public::sitemap))
+        .route("/robots.txt", get(public::robots))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         // MCP（HTTP）。本文の上限は rmcp が持つ
         .merge(mcp::routes(&state))

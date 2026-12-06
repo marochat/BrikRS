@@ -92,6 +92,8 @@ export type SiteSettings = {
   comment_captcha: Switch
   /** アップロードする画像の長い辺の上限（px、'0' は縮小しない）。縮小はブラウザで行う（imageResize.ts） */
   image_max_px: string
+  /** sitemap.xml にタイムラインの投稿・返信を入れる */
+  sitemap_posts: Switch
 }
 export type SiteTagline = 'none' | 'powered' | 'custom'
 export type Switch = 'off' | 'on'
@@ -104,6 +106,7 @@ export const DEFAULT_SITE: SiteSettings = {
   reactions: 'off',
   comment_captcha: 'on',
   image_max_px: '0',
+  sitemap_posts: 'on',
 }
 
 /** リアクションの種類（サーバーの interactions::KINDS と同じ並び） */
@@ -219,6 +222,8 @@ export type PageDetail = {
   allow_reactions: boolean
   /** ロック（作った人と管理者以外は閲覧だけ。誰も移動・ゴミ箱にできない） */
   is_locked: boolean
+  /** 予約投稿の公開日時（予約中だけ。is_draft も true） */
+  publish_at: string | null
 }
 
 /** タイムラインの投稿・返信と、その下の返信の木（返信は新しい順） */
@@ -447,7 +452,8 @@ export const api = {
   getPage: (id: number) => request<PageDetail>('GET', `/pages/${id}`),
   /**
    * content を付けると本文付きで作る（タイトルが空なら本文の1行目から付ける）。icon はテンプレートから作るときに引き継ぐ。
-   * access はタイムラインの投稿の公開範囲（省略時は public。親の範囲は引き継がれる）
+   * access はタイムラインの投稿の公開範囲（省略時は public。親の範囲は引き継がれる）。
+   * publish_at はタイムラインへの予約投稿の公開日時（ISO。それまでは下書き）
    */
   createPage: (
     parent_id: number | null,
@@ -456,7 +462,8 @@ export const api = {
     is_draft = false,
     icon?: string,
     access?: { visibility: Visibility; group_ids: number[] },
-  ) => request<PageDetail>('POST', '/pages', { parent_id, title, content, is_draft, icon, ...access }),
+    publish_at?: string,
+  ) => request<PageDetail>('POST', '/pages', { parent_id, title, content, is_draft, icon, ...access, publish_at }),
   /** テンプレートページから作る（本文・アイコン・表示形式・列定義を引き継ぎ、タイトルは自動生成しない） */
   createFromTemplate: (parent_id: number | null, tpl: PageDetail) =>
     request<PageDetail>('POST', '/pages', {
@@ -482,6 +489,8 @@ export const api = {
       allow_guest_comments?: boolean
       allow_reactions?: boolean
       is_locked?: boolean
+      /** 予約投稿の日時（ISO）。null で予約の取り消し（下書きのまま）。is_draft を送ると予約は取り消される */
+      publish_at?: string | null
     },
   ) => request<PageDetail>('PUT', `/pages/${id}/settings`, s),
   /** データベースページの行（子ページ）を sort_order 順に、列の値付きで */

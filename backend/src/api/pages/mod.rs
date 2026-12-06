@@ -198,6 +198,8 @@ pub struct PageDetail {
     allow_reactions: bool,
     /// ロック（作った人と管理者以外は閲覧だけ）
     is_locked: bool,
+    /// 予約投稿の公開日時（予約中だけ。is_draft も true）
+    publish_at: Option<DateTime<Utc>>,
 }
 
 pub async fn detail(db: &impl ConnectionTrait, p: page::Model) -> AppResult<PageDetail> {
@@ -257,6 +259,7 @@ fn detail_with(p: page::Model, names: &HashMap<i32, String>, group_ids: Vec<i32>
         allow_guest_comments: p.allow_guest_comments,
         allow_reactions: p.allow_reactions,
         is_locked: p.is_locked,
+        publish_at: p.publish_at,
     }
 }
 
@@ -456,6 +459,7 @@ mod tests {
             allow_guest_comments: false,
             allow_reactions: false,
             is_locked: false,
+            publish_at: None,
         };
         let owner = Viewer::User { id: 10, is_admin: false, groups: HashSet::new() };
         let other = Viewer::User { id: 11, is_admin: false, groups: HashSet::new() };

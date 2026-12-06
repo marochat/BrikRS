@@ -152,7 +152,9 @@ function PostList({ pageId, month, posted }: { pageId: number; month: string | n
     return () => io.disconnect()
   }, [loadMore])
 
-  const byNewest = (a: PostNode, b: PostNode) => b.id - a.id
+  /** 投稿日時の新しい順（サーバーと同じ。予約投稿は公開日時が投稿日時なので、id の順とは限らない） */
+  const byNewest = (a: PostNode, b: PostNode) =>
+    new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id - a.id
 
   /** ピン留め / 解除。解除した投稿は、読み込み済みの範囲に入るなら元の位置へ戻す */
   const togglePin = async (p: PostNode) => {
@@ -167,7 +169,7 @@ function PostList({ pageId, month, posted }: { pageId: number; month: string | n
       } else {
         setPinned((ps) => ps.filter((x) => x.id !== u.id))
         setPosts((ps) =>
-          !hasMore || (ps.length && u.id > ps[ps.length - 1].id) ? [...ps, u].sort(byNewest) : ps,
+          !hasMore || (ps.length && byNewest(u, ps[ps.length - 1]) < 0) ? [...ps, u].sort(byNewest) : ps,
         )
       }
     } catch (e) {

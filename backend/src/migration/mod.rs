@@ -16,6 +16,7 @@ mod m20261125_000002_visibility;
 mod m20261127_000001_lock;
 mod m20261205_000001_api_tokens;
 mod m20261206_000001_oauth;
+mod m20261207_000001_publish_at;
 
 pub struct Migrator;
 
@@ -39,6 +40,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261127_000001_lock::Migration),
             Box::new(m20261205_000001_api_tokens::Migration),
             Box::new(m20261206_000001_oauth::Migration),
+            Box::new(m20261207_000001_publish_at::Migration),
         ]
     }
 }

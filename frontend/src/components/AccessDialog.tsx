@@ -4,9 +4,10 @@ import { useGroups, type Access } from '../access'
 import { AccessPicker } from './AccessPicker'
 import { useApp } from '../AppContext'
 import Modal from './Modal'
+import { scheduleLabel } from '../schedule'
 
 type Props = {
-  page: Pick<PageDetail, 'id' | 'is_draft' | 'visibility' | 'group_ids'>
+  page: Pick<PageDetail, 'id' | 'is_draft' | 'visibility' | 'group_ids' | 'publish_at'>
   onSaved: (p: PageDetail) => void
   onClose: () => void
 }
@@ -28,7 +29,8 @@ export default function AccessDialog({ page, onSaved, onClose }: Props) {
     setError(null)
     try {
       const p = await api.updateSettings(page.id, {
-        is_draft: draft,
+        // 下書きを切り替えたときだけ送る（送ると予約投稿の予約が取り消されるので、範囲だけを変えるときは送らない）
+        ...(draft !== page.is_draft ? { is_draft: draft } : {}),
         visibility: access.visibility,
         group_ids: access.visibility === 'groups' ? access.group_ids : [],
       })
@@ -61,6 +63,11 @@ export default function AccessDialog({ page, onSaved, onClose }: Props) {
             <label className="form-check-label" htmlFor="access-draft">
               下書き <span className="muted small">（作った人と管理者だけが見られます）</span>
             </label>
+            {page.publish_at && (
+              <div className="form-text mt-0">
+                ⏰ {scheduleLabel(page.publish_at)} に公開する予約があります。下書きを外すと予約を取り消して今すぐ公開します。
+              </div>
+            )}
           </div>
           <fieldset className={draft ? 'opacity-75' : undefined}>
             <legend className="fs-6 mb-1">{draft ? '下書きを外したときの公開範囲' : '公開範囲'}</legend>

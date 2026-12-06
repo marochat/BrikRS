@@ -48,6 +48,8 @@ pub struct Model {
     pub allow_reactions: bool,
     /// ロック：作った人と管理者以外は閲覧だけ。ロック中は作った人・管理者も移動・ゴミ箱にできない（外してから）。子ページには効かない
     pub is_locked: bool,
+    /// 予約投稿の公開日時。予約中は is_draft = true で、この時刻を過ぎると下書きを外す（scheduled.rs）
+    pub publish_at: Option<DateTimeUtc>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

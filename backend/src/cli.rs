@@ -26,13 +26,15 @@ pub const USAGE: &str = "\
   brikrs page export [--json]                   全ページを JSON の配列で出力（本文は Markdown。--json は BlockNote のまま）
   brikrs page thread <id>                       タイムラインの投稿・返信を含むスレッド全体を Markdown で表示
   brikrs page post --user <username> [--parent <id> | --reply-to <id>] [--title <タイトル>] [--icon <絵文字>] [--draft]
-                   [--members | --group <グループ名>...]
+                   [--members | --group <グループ名>...] [--publish-at <日時>]
                                                 標準入力の Markdown でページを作る。--title が無く、
                                                 先頭が「# 見出し」ならそれをタイトルにする。
                                                 --reply-to はタイムラインの投稿・返信への返信（その子ページとして作る。
                                                 投稿・返信でない id はエラー）
                                                 --members はログインしている人だけ、--group はそのグループの人
                                                 （と管理者）だけに公開する（--group は複数指定できる）
+                                                --publish-at はタイムラインへの予約投稿（RFC 3339 の日時。
+                                                それまでは下書き）
   brikrs page move <id> --parent <id|root>      ページを別の親の下（末尾）へ移す。投稿を返信に付け替えるときなど
   brikrs page trash <id> --user <username>      ページを子ページ（返信）ごとゴミ箱へ移す（Web のゴミ箱から復元できる）";
 
@@ -236,6 +238,7 @@ async fn post(db: &DatabaseConnection, args: &[String]) -> anyhow::Result<()> {
     let mut visibility = access::PUBLIC;
     let mut group_names: Vec<String> = Vec::new();
     let mut reply = false;
+    let mut publish_at = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -251,6 +254,14 @@ async fn post(db: &DatabaseConnection, args: &[String]) -> anyhow::Result<()> {
             "--title" => title = it.next().cloned(),
             "--icon" => icon = it.next().cloned(),
             "--draft" => is_draft = true,
+            "--publish-at" => {
+                let v = it.next().context("--publish-at には日時（RFC 3339、例：2026-12-24T09:00:00+09:00）を指定します")?;
+                publish_at = Some(
+                    chrono::DateTime::parse_from_rfc3339(v)
+                        .with_context(|| format!("--publish-at の日時を読めません：{v}"))?
+                        .with_timezone(&chrono::Utc),
+                );
+            }
             "--members" => visibility = access::MEMBERS,
             "--group" => {
                 visibility = access::GROUPS;
@@ -293,6 +304,7 @@ async fn post(db: &DatabaseConnection, args: &[String]) -> anyhow::Result<()> {
             from_template: false,
             visibility: Some(visibility.into()),
             group_ids,
+            publish_at,
         },
     )
     .await

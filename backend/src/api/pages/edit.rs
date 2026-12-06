@@ -46,6 +46,9 @@ pub struct CreateReq {
     /// 公開範囲が groups のとき、見られるグループ
     #[serde(default)]
     pub group_ids: Vec<i32>,
+    /// 予約投稿：この日時に公開する（タイムラインへの投稿だけ。それまでは下書き）
+    #[serde(default)]
+    pub publish_at: Option<DateTime<Utc>>,
 }
 
 /// 本文の最初の行から、タイトルを作る（タイムラインの投稿用）
@@ -99,8 +102,14 @@ pub async fn create_page(
         Some(_) => return Err(AppError::BadRequest("不明な表示形式です".into())),
         None => "page".into(),
     };
-    if let Some(pid) = req.parent_id {
-        find_visible_page(db, pid, acc).await?;
+    let parent = match req.parent_id {
+        Some(pid) => Some(find_visible_page(db, pid, acc).await?),
+        None => None,
+    };
+    let now = Utc::now();
+    if let Some(t) = req.publish_at {
+        crate::scheduled::ensure_timeline_post(parent.as_ref().map(|p| p.layout.as_str()))?;
+        crate::scheduled::validate_time(t, now)?;
     }
     // 兄弟の末尾に追加する
     let last = page::Entity::find()
@@ -111,7 +120,6 @@ pub async fn create_page(
         .order_by_desc(page::Column::SortOrder)
         .one(db)
         .await?;
-    let now = Utc::now();
     let txn = db.begin().await?;
     let p = page::ActiveModel {
         parent_id: Set(req.parent_id),
@@ -122,10 +130,12 @@ pub async fn create_page(
         sort_order: Set(last.map_or(0, |l| l.sort_order + 1)),
         created_by: Set(Some(user_id)),
         updated_by: Set(Some(user_id)),
-        created_at: Set(now),
+        // 予約投稿は、タイムラインで公開日時の位置に並ぶよう、投稿日時を公開日時にしておく
+        created_at: Set(req.publish_at.unwrap_or(now)),
         updated_at: Set(now),
         version: Set(1),
-        is_draft: Set(req.is_draft),
+        is_draft: Set(req.is_draft || req.publish_at.is_some()),
+        publish_at: Set(req.publish_at),
         visibility: Set(visibility),
         layout: Set(layout),
         db_schema: Set(req.db_schema.map(|s| s.to_string())),

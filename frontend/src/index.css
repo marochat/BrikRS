@@ -2082,6 +2082,16 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
   height: 130px;
 }
 
+/* 予約の日時の欄が増えると狭い画面で入りきらないので、折り返す */
+.quick-post > .card-footer {
+  flex-wrap: wrap;
+}
+
+.schedule-input {
+  display: inline-block;
+  width: auto;
+}
+
 .timeline-post {
   padding: 12px 0 8px;
 }

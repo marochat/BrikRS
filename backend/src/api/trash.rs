@@ -133,6 +133,10 @@ pub async fn restore(
         if made_draft {
             am.is_draft = Set(true);
         }
+        // 予約投稿は、タイムラインの外に出ると予約できない場所になる。そのまま公開されないよう取り消す（下書きのまま）
+        if root.publish_at.is_some() {
+            am.publish_at = Set(None);
+        }
         am.update(&txn).await?;
     }
 

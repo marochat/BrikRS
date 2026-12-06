@@ -102,6 +102,7 @@ pub async fn get_page(
         "layout": p.layout,
         "version": p.version,
         "is_draft": p.is_draft,
+        "publish_at": p.publish_at,
         "visibility": p.visibility,
         "is_locked": p.is_locked,
         "timeline": thread.as_ref().map(|t| t.timeline),
@@ -188,6 +189,8 @@ pub struct CreateReq {
     /// visibility が groups のときのグループ名
     #[serde(default)]
     groups: Vec<String>,
+    /// 予約投稿：この日時（RFC 3339）に公開する。タイムラインへの投稿だけ
+    publish_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub async fn create(
@@ -227,13 +230,20 @@ pub async fn create(
             from_template: false,
             visibility: Some(visibility),
             group_ids,
+            publish_at: req.publish_at,
         },
     )
     .await?;
     tracing::info!(user = %tu.user.username, token_id = tu.token.id, page = p.id, "api: page created");
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "id": p.id, "title": p.title, "version": p.version, "url": page_url(p.id) })),
+        Json(json!({
+            "id": p.id,
+            "title": p.title,
+            "version": p.version,
+            "url": page_url(p.id),
+            "publish_at": p.publish_at,
+        })),
     ))
 }
 

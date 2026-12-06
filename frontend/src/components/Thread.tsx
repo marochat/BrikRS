@@ -5,6 +5,7 @@ import { useApp } from '../AppContext'
 import { navigate, pagePath } from '../router'
 import { ago } from '../time'
 import BlockView from './BlockView'
+import { scheduleLabel } from '../schedule'
 import { ReactionBar } from './Interactions'
 
 // 返信欄は BlockNote を使うので、編集者が開いたときに初めて読み込む
@@ -128,10 +129,16 @@ export function PostHead({
         title={new Date(p.created_at).toLocaleString('ja-JP')}
         onClick={(e) => (e.preventDefault(), navigate(pagePath(p.id)))}
       >
-        {ago(p.created_at)}
+        {p.publish_at ? scheduleLabel(p.publish_at) : ago(p.created_at)}
       </a>
-      {p.updated_at !== p.created_at && <span className="muted small">（編集済み）</span>}
-      {p.is_draft && <span className="badge text-bg-secondary">下書き</span>}
+      {!p.publish_at && p.updated_at !== p.created_at && <span className="muted small">（編集済み）</span>}
+      {p.publish_at ? (
+        <span className="badge text-bg-warning" title="この日時に公開されます。それまでは作った人と管理者だけが見られます">
+          ⏰ 予約
+        </span>
+      ) : (
+        p.is_draft && <span className="badge text-bg-secondary">下書き</span>
+      )}
       {!p.is_draft && accessBadge(p) && (
         <span className="badge text-bg-light border" title="公開範囲を限っています（返信も含む）">
           🔒 {accessBadge(p)}

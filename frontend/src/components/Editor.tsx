@@ -2,6 +2,8 @@ import { useEffect, useState, type DragEvent, type KeyboardEvent, type MouseEven
 import { TextSelection } from 'prosemirror-state'
 import { PUBLIC_ACCESS, useGroups, type Access } from '../access'
 import { AccessSelect } from './AccessPicker'
+import { ScheduleInput } from './Schedule'
+import { defaultScheduleValue, localInputToIso } from '../schedule'
 import {
   BlockNoteSchema,
   defaultBlockSpecs,
@@ -503,6 +505,8 @@ export function QuickPost({
   const { me, reloadPages } = useApp()
   const groups = useGroups(chooseAccess ? me : null)
   const [access, setAccess] = useState<Access>(PUBLIC_ACCESS)
+  /** 予約投稿の日時（入力欄の値）。null なら予約しない */
+  const [scheduleAt, setScheduleAt] = useState<string | null>(null)
   const editor = useBrikEditor([], quickPostDictionary)
   // 投稿の中で「@」から新しいページを作ると、それ自体が投稿になってしまうので作成は出さない
   const getPageItems = usePageSuggestions(editor, parentId, false)
@@ -518,14 +522,32 @@ export function QuickPost({
     if (autoFocus) editor.focus()
   }, [autoFocus, editor])
 
+  /** 投稿する。draft なら下書き保存。予約の日時を入れていれば（下書き保存でなければ）予約投稿 */
   const post = async (draft = false) => {
     if (busy || isEmpty(editor.document)) return
+    let publishAt: string | undefined
+    if (scheduleAt !== null && !draft) {
+      publishAt = localInputToIso(scheduleAt) ?? undefined
+      if (!publishAt || new Date(publishAt).getTime() <= Date.now()) {
+        setError('予約の日時は、今より後にしてください')
+        return
+      }
+    }
     setBusy(true)
     setError(null)
     try {
-      const p = await api.createPage(parentId, '', editor.document, draft, undefined, chooseAccess ? access : undefined)
+      const p = await api.createPage(
+        parentId,
+        '',
+        editor.document,
+        draft,
+        undefined,
+        chooseAccess ? access : undefined,
+        publishAt,
+      )
       editor.replaceBlocks(editor.document, [{ type: 'paragraph' }])
       setEmpty(true)
+      setScheduleAt(null)
       await reloadPages()
       onPosted(p)
     } catch (e) {
@@ -567,7 +589,9 @@ export function QuickPost({
         </div>
         <div className="card-footer d-flex align-items-center gap-2">
           {error && <span className="error me-auto">{error}</span>}
-          <span className="muted small ms-auto d-none d-sm-inline">Ctrl+Enter で{submitLabel}</span>
+          <span className="muted small ms-auto d-none d-sm-inline">
+            Ctrl+Enter で{scheduleAt !== null ? '予約投稿' : submitLabel}
+          </span>
           {onCancel && (
             <button className="btn btn-sm btn-link text-decoration-none" onClick={onCancel} disabled={busy}>
               キャンセル
@@ -579,8 +603,32 @@ export function QuickPost({
           <button className="btn btn-sm btn-outline-secondary" onClick={() => post(true)} disabled={busy || empty}>
             下書き保存
           </button>
+          {/* 予約投稿はタイムラインへの投稿だけ（返信は出さない） */}
+          {chooseAccess &&
+            (scheduleAt === null ? (
+              <button
+                className="btn btn-sm btn-outline-secondary"
+                title="日時を決めて公開する（それまでは下書き）"
+                onClick={() => setScheduleAt(defaultScheduleValue())}
+                disabled={busy}
+              >
+                ⏰ 予約
+              </button>
+            ) : (
+              <span className="d-inline-flex align-items-center gap-1">
+                <ScheduleInput value={scheduleAt} onChange={setScheduleAt} disabled={busy} />
+                <button
+                  type="button"
+                  className="btn-close btn-sm"
+                  aria-label="予約をやめる"
+                  title="予約をやめる"
+                  onClick={() => setScheduleAt(null)}
+                  disabled={busy}
+                />
+              </span>
+            ))}
           <button className="btn btn-sm btn-primary px-3" onClick={() => post()} disabled={busy || empty}>
-            {submitLabel}
+            {scheduleAt !== null ? '予約投稿' : submitLabel}
           </button>
         </div>
       </div>

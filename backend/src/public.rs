@@ -1,4 +1,4 @@
-//! API 以外の公開ページ：Atom フィードと、共有用のタイトル・説明（OGP）を埋め込んだ HTML。
+//! API 以外の公開ページ：Atom フィード、sitemap.xml・robots.txt と、共有用のタイトル・説明（OGP）を埋め込んだ HTML。
 //!
 //! どちらもログインしていない閲覧者として扱う（下書きとその子孫は出さない）。
 
@@ -21,6 +21,8 @@ use crate::{
 };
 
 const FEED_ENTRIES: u64 = 20;
+/// sitemap.xml 1つに入れられる URL の上限（sitemaps.org の決まり）
+const SITEMAP_MAX_URLS: u64 = 50_000;
 
 fn site_name(st: &AppState) -> String {
     api::site::site_title(st)
@@ -201,6 +203,7 @@ pub async fn page_feed(
         q = q.filter(page::Column::Id.is_not_in(hidden.iter().copied()));
     }
     let rows = q
+        .order_by_desc(page::Column::CreatedAt)
         .order_by_desc(page::Column::Id)
         .limit(FEED_ENTRIES)
         .all(&st.db)
@@ -214,6 +217,70 @@ pub async fn page_feed(
         &format!("{base}/p/{id}/feed.atom"),
         &entries,
     ))
+}
+
+// ---------- sitemap.xml・robots.txt ----------
+
+/// 検索エンジン向けのページの一覧。ログインしていない人に見えるページだけ（下書き・予約中・公開範囲を限ったもの・
+/// その子孫・ゴミ箱は出さない）。タイムラインの投稿・返信は、サイトの設定（sitemap_posts）で外せる
+pub async fn sitemap(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    let base = base_url(&st, &headers);
+    let acc = Access::guest(&st.db).await?;
+    let mut hidden = acc.hidden().clone();
+    if !api::site::current(&st).sitemap_posts_on() {
+        hidden.extend(pages::timeline_post_ids(acc.all()));
+    }
+    let mut q = page::Entity::find()
+        .select_only()
+        .columns([page::Column::Id, page::Column::UpdatedAt])
+        .filter(page::Column::DeletedAt.is_null());
+    if !hidden.is_empty() {
+        q = q.filter(page::Column::Id.is_not_in(hidden));
+    }
+    let rows: Vec<(i32, DateTime<Utc>)> = q
+        .order_by_desc(page::Column::UpdatedAt)
+        .limit(SITEMAP_MAX_URLS - 1)
+        .into_tuple()
+        .all(&st.db)
+        .await?;
+    let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    x += "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
+    let mut url = |loc: &str, lastmod: Option<DateTime<Utc>>| {
+        x += &format!("  <url><loc>{}</loc>", esc(loc));
+        if let Some(t) = lastmod {
+            x += &format!("<lastmod>{}</lastmod>", t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        }
+        x += "</url>\n";
+    };
+    url(&format!("{base}/"), rows.first().map(|r| r.1));
+    for (id, updated) in &rows {
+        url(&format!("{base}/p/{id}"), Some(*updated));
+    }
+    x += "</urlset>\n";
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/xml; charset=utf-8")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=300")),
+        ],
+        x,
+    )
+        .into_response())
+}
+
+/// robots.txt：BRANDING_DIR に robots.txt があればそれを、無ければすべて許可して sitemap.xml の場所を書く
+pub async fn robots(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let body = match tokio::fs::read_to_string(st.branding_dir.join("robots.txt")).await {
+        Ok(s) => s,
+        Err(_) => format!("User-agent: *\nAllow: /\n\nSitemap: {}/sitemap.xml\n", base_url(&st, &headers)),
+    };
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600")),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 // ---------- サイトごとのアイコン ----------

@@ -109,6 +109,9 @@ pub fn front_matter(p: &page::Model, names: &HashMap<i32, String>, thread: Optio
     if p.is_draft {
         out += "draft: true\n";
     }
+    if let Some(t) = p.publish_at {
+        out += &format!("publish_at: {}\n", t.to_rfc3339());
+    }
     if p.visibility != access::PUBLIC {
         out += &format!("visibility: {}\n", p.visibility);
     }
@@ -154,7 +157,11 @@ pub fn thread_markdown(
     while let Some((p, depth)) = stack.pop() {
         let author = p.created_by.and_then(|i| names.get(&i)).map_or("", String::as_str);
         let reply = if p.id == t.root { String::new() } else { format!(" · #{} への返信", p.parent_id.unwrap_or_default()) };
-        let draft = if p.is_draft { " · 下書き" } else { "" };
+        let draft = match (p.is_draft, p.publish_at) {
+            (true, Some(t)) => format!(" · 予約（{}）", t.to_rfc3339()),
+            (true, None) => " · 下書き".into(),
+            _ => String::new(),
+        };
         let m = if p.id == mark { " ◀" } else { "" };
         out += &format!(
             "\n{} #{} · {author} · {}{reply}{draft}{m}\n\n",
@@ -224,6 +231,7 @@ mod tests {
             allow_guest_comments: false,
             allow_reactions: false,
             is_locked: false,
+            publish_at: None,
         }
     }
 

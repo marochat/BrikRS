@@ -10,6 +10,8 @@ import { InteractionsContext, useInteractionsStore } from '../interactions'
 import { GuestComments, ReactionBar } from './Interactions'
 import PageMenu, { type PageSettings } from './PageMenu'
 import AccessDialog from './AccessDialog'
+import { ScheduleControl } from './Schedule'
+import { scheduleLabel } from '../schedule'
 import { accessLabel, canManage, lockedForMe, useGroups } from '../access'
 import Timeline from './Timeline'
 import Thread, { PostHead } from './Thread'
@@ -319,6 +321,8 @@ export default function PageView({ id }: { id: number }) {
         ? {
             ...cur,
             is_draft: p.is_draft,
+            publish_at: p.publish_at,
+            created_at: p.created_at,
             visibility: p.visibility,
             group_ids: p.group_ids,
             layout: p.layout,
@@ -505,7 +509,11 @@ export default function PageView({ id }: { id: number }) {
         )}
         {me && (page.is_draft || page.visibility !== 'public' || restrictedAncestor) && (
           <div className="alert alert-secondary py-2 small draft-notice">
-            {page.is_draft ? (
+            {page.publish_at ? (
+              <>
+                <strong>⏰ 予約投稿</strong>：{scheduleLabel(page.publish_at)} に公開されます。それまでは作った人と管理者にだけ表示されます。
+              </>
+            ) : page.is_draft ? (
               <>
                 <strong>下書き</strong>：作った人と管理者にだけ表示されます（子ページも含む）。
               </>
@@ -530,6 +538,10 @@ export default function PageView({ id }: { id: number }) {
               <button className="btn btn-link btn-sm p-0 ms-2 align-baseline" onClick={() => setAccessOpen(true)}>
                 公開範囲を変える
               </button>
+            )}
+            {/* 予約できるのはタイムラインの直下の投稿だけ */}
+            {editable && manageAccess && page.is_draft && thread && thread.ancestors.length === 0 && (
+              <ScheduleControl publishAt={page.publish_at} onChange={(iso) => changeSettings({ publish_at: iso })} />
             )}
           </div>
         )}

@@ -106,6 +106,8 @@ pub struct CreateArgs {
     groups: Vec<String>,
     /// ページのアイコン（絵文字1つ）
     icon: Option<String>,
+    /// 予約投稿：この日時に公開する（RFC 3339、例：2026-12-24T09:00:00+09:00）。タイムラインへの投稿だけ。それまでは下書き
+    publish_at: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -333,9 +335,14 @@ impl BrikrsServer {
             "visibility": a.visibility,
             "groups": a.groups,
             "icon": a.icon,
+            "publish_at": a.publish_at,
         });
         let v = self.api.send_json(Method::POST, "/pages", &body).await?;
-        Ok(format!("ページ #{} 「{}」を作りました：{}", v["id"], v["title"].as_str().unwrap_or(""), self.url_of(&v)))
+        let made = format!("ページ #{} 「{}」を作りました", v["id"], v["title"].as_str().unwrap_or(""));
+        Ok(match v["publish_at"].as_str() {
+            Some(t) => format!("{made}（{t} に公開する予約。それまでは下書き）：{}", self.url_of(&v)),
+            None => format!("{made}：{}", self.url_of(&v)),
+        })
     }
 
     /// タイムラインの投稿・返信に返信する（本文は Markdown。返信先の下に作られる）

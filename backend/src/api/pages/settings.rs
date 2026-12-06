@@ -21,6 +21,15 @@ pub struct SettingsReq {
     allow_reactions: Option<bool>,
     /// ロックは、作った人と管理者だけが掛け外しできる
     is_locked: Option<bool>,
+    /// 予約投稿の日時：日時なら予約（下書きにして、その日時に公開）、null なら予約の取り消し（下書きのまま）。
+    /// 省略すると変えない。is_draft を変えると予約は取り消される（false なら今すぐ公開）
+    #[serde(default, deserialize_with = "present")]
+    publish_at: Option<Option<DateTime<Utc>>>,
+}
+
+/// 省略（None）と null（Some(None)）を区別する
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<DateTime<Utc>>>, D::Error> {
+    Option::<DateTime<Utc>>::deserialize(d).map(Some)
 }
 
 /// 公開 / 下書き、表示形式、ピン留め、テンプレート、データベースの列定義・行の値、
@@ -35,7 +44,8 @@ pub async fn update_settings(
     let v = &acc.viewer;
     let p = find_visible_page(&st.db, id, &acc).await?;
     let parent_id = p.parent_id;
-    let changes_access = req.is_draft.is_some() || req.visibility.is_some() || req.group_ids.is_some();
+    let changes_access =
+        req.is_draft.is_some() || req.visibility.is_some() || req.group_ids.is_some() || req.publish_at.is_some();
     if changes_access && !v.can_manage(p.created_by) {
         return Err(AppError::BadRequest(
             "下書き・公開範囲を変えられるのは、ページを作った人と管理者だけです".into(),
@@ -69,9 +79,36 @@ pub async fn update_settings(
             return Err(AppError::BadRequest("固定できるのはタイムラインの投稿だけです".into()));
         }
     }
+    let now = Utc::now();
+    if let Some(Some(t)) = req.publish_at {
+        if req.is_draft == Some(false) {
+            return Err(AppError::BadRequest("予約と公開は一緒に指定できません".into()));
+        }
+        let parent = match parent_id {
+            Some(pid) => page::Entity::find_by_id(pid).one(&st.db).await?,
+            None => None,
+        };
+        crate::scheduled::ensure_timeline_post(parent.as_ref().map(|pp| pp.layout.as_str()))?;
+        crate::scheduled::validate_time(t, now)?;
+    }
+    let was_scheduled = p.publish_at.is_some();
     let mut am: page::ActiveModel = p.into();
     if let Some(d) = req.is_draft {
         am.is_draft = Set(d);
+    }
+    match req.publish_at {
+        // 予約：下書きにして、タイムラインで公開日時の位置に並ぶよう投稿日時も合わせる
+        Some(Some(t)) => {
+            am.is_draft = Set(true);
+            am.publish_at = Set(Some(t));
+            am.created_at = Set(t);
+        }
+        // 予約の取り消し・下書きの切り替え：投稿日時を今にする（未来の日時のまま残さない）
+        _ if was_scheduled && (req.publish_at.is_some() || req.is_draft.is_some()) => {
+            am.publish_at = Set(None);
+            am.created_at = Set(now);
+        }
+        _ => {}
     }
     if let Some(pin) = req.is_pinned {
         am.is_pinned = Set(pin);

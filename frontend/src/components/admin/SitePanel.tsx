@@ -158,6 +158,24 @@ export default function SitePanel() {
           {saveRow}
         </div>
       </div>
+      <div className="card shadow-sm">
+        <div className="card-header brand-font">検索エンジン</div>
+        <div className="card-body vstack gap-3">
+          <p className="form-text m-0">
+            <a href="/sitemap.xml" target="_blank" rel="noreferrer">
+              /sitemap.xml
+            </a>{' '}
+            に、ログインしていない人に見えるページの一覧を出します（下書き・予約中・公開範囲を限ったページは出しません）。robots.txt にもその場所を書いています。
+          </p>
+          <SwitchRow
+            label="タイムラインの投稿・返信も入れる"
+            help="止めると、sitemap.xml にはタイムラインのページ自体だけを入れ、投稿・返信の1件ずつのページは入れません。"
+            value={form.sitemap_posts}
+            onChange={(v) => change({ sitemap_posts: v })}
+          />
+          {saveRow}
+        </div>
+      </div>
     </form>
   )
 }

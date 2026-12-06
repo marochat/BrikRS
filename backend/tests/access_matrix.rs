@@ -290,6 +290,8 @@ impl Env {
             .env("API_RATE_LIMIT", "1000000")
             .env("API_AUTH_FAIL_LIMIT", "1000000")
             .env("MCP_ENABLED", "true")
+            // 予約投稿の確認を、1分待たずに済ませる
+            .env("PUBLISH_CHECK_INTERVAL_SECS", "1")
             .env_remove("MCP_ALLOWED_ORIGINS")
             .env_remove("PUBLIC_URL")
             .env_remove("COMMENT_NOTIFY_TO");
@@ -575,9 +577,21 @@ async fn check_reads(w: &World, fx: &Fixtures, rep: &mut Report) {
     let guest = w.c(Role::Guest);
     let (_, site_feed) = guest.raw(Method::GET, "/feed.atom", None).await;
     let (_, tl_feed) = guest.raw(Method::GET, &format!("/p/{}/feed.atom", fx.id("tl")), None).await;
+    let (_, sitemap) = guest.raw(Method::GET, "/sitemap.xml", None).await;
+    // ログインしていても、sitemap.xml はゲストとして作る
+    let (_, sitemap_admin) = w.c(Role::Admin).raw(Method::GET, "/sitemap.xml", None).await;
+    rep.eq("sitemap.xml はログインしていても同じ".into(), sitemap_admin == sitemap, true);
+    rep.eq("sitemap.xml にサイトの最上位".into(), sitemap.contains(&format!("<loc>{}/</loc>", w.base)), true);
+    let (_, robots) = guest.raw(Method::GET, "/robots.txt", None).await;
+    rep.eq("robots.txt に sitemap.xml".into(), robots.contains(&format!("Sitemap: {}/sitemap.xml", w.base)), true);
     for (i, f) in fx.0.iter().enumerate() {
         let gv = fx.visible(i, Role::Guest) && !trashed.contains(&i);
         let entry = format!("<id>{}/p/{}</id>", w.base, f.id);
+        rep.eq(
+            format!("sitemap.xml {}", f.key),
+            sitemap.contains(&format!("<loc>{}/p/{}</loc>", w.base, f.id)),
+            gv,
+        );
         rep.eq(format!("サイトのフィード {}", f.key), site_feed.contains(&entry), gv && !fx.in_timeline(i));
         if fx.is_top_post(i) {
             rep.eq(format!("タイムラインのフィード {}", f.key), tl_feed.contains(&entry), gv);
@@ -1471,6 +1485,141 @@ async fn check_auth_failure_limit(env: &Env, w: &World, rep: &mut Report) {
     rep.eq("回数制限 超えた後の正しいクライアント".into(), (st, v["error"].as_str()), (400, Some("invalid_grant")));
 }
 
+// ---------- 予約投稿・sitemap.xml の設定 ----------
+
+fn iso_in(secs: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()
+}
+
+/// 予約投稿：予約中は下書きと同じ（作った人と管理者だけ）。時刻を過ぎるとタイムライン・フィード・sitemap.xml に出る。
+/// タイムラインは投稿日時の順なので、後から作った投稿より新しい位置に並ぶ
+async fn check_scheduled(w: &World, rep: &mut Report) {
+    let (owner, admin, guest) = (w.c(Role::Owner), w.c(Role::Admin), w.c(Role::Guest));
+    let tl = w.create(Role::Admin, "予約のタイムライン", Vis::Public, None, "timeline", json!([])).await;
+    let page = w.create(Role::Owner, "ふつうのページ", Vis::Public, None, "page", json!([])).await;
+    let post = |parent: i32, publish_at: Option<String>| {
+        json!({ "parent_id": parent, "content": World::content("予約の投稿", None), "publish_at": publish_at })
+    };
+
+    // 予約できない：過去の日時、1年より先、タイムラインでない親、返信
+    let (st, _) = owner.req(Method::POST, "/api/pages", Some(post(tl, Some(iso_in(-60))))).await;
+    rep.eq("予約 過去の日時".into(), st, 400);
+    let (st, _) = owner.req(Method::POST, "/api/pages", Some(post(tl, Some(iso_in(400 * 86400))))).await;
+    rep.eq("予約 1年より先".into(), st, 400);
+    let (st, _) = owner.req(Method::POST, "/api/pages", Some(post(page, Some(iso_in(3600))))).await;
+    rep.eq("予約 タイムラインでない親".into(), st, 400);
+
+    // 予約する（数秒後）。直後にふつうの投稿を作る（id はこちらが大きい）
+    let at = iso_in(4);
+    let v = owner.ok(Method::POST, "/api/pages", post(tl, Some(at.clone()))).await;
+    let sched = v["id"].as_i64().unwrap() as i32;
+    rep.eq("予約 作った直後は下書き".into(), (v["is_draft"].as_bool(), v["publish_at"].is_string()), (Some(true), true));
+    let later = owner.ok(Method::POST, "/api/pages", post(tl, None)).await["id"].as_i64().unwrap() as i32;
+    let (st, _) = owner.req(Method::POST, "/api/pages", Some(json!({ "parent_id": sched, "content": World::content("返信", None), "publish_at": iso_in(3600) }))).await;
+    rep.eq("予約 返信".into(), st, 400);
+
+    let seen = |r: Role| async move {
+        let (st, _) = w.c(r).get(&format!("/api/pages/{sched}")).await;
+        let (_, posts) = w.c(r).get(&format!("/api/pages/{tl}/posts")).await;
+        (st == 200, ids_in(&posts).contains(&sched))
+    };
+    for r in ROLES {
+        let want = matches!(r, Role::Owner | Role::Admin);
+        rep.eq(format!("{r:?} 予約中の投稿"), seen(r).await, (want, want));
+    }
+    let entry = format!("{}/p/{sched}<", w.base);
+    let (_, feed) = guest.raw(Method::GET, &format!("/p/{tl}/feed.atom"), None).await;
+    rep.eq("予約中 フィード".into(), feed.contains(&entry), false);
+    let (_, sm) = guest.raw(Method::GET, "/sitemap.xml", None).await;
+    rep.eq("予約中 sitemap.xml".into(), sm.contains(&entry), false);
+    // 作った人にとっては、予約の日時の位置（ふつうの投稿より新しい）に並ぶ
+    let (_, posts) = owner.get(&format!("/api/pages/{tl}/posts")).await;
+    let order: Vec<i64> = posts["posts"].as_array().unwrap().iter().filter_map(|p| p["id"].as_i64()).collect();
+    rep.eq("予約中 作った人のタイムラインの並び".into(), order, vec![sched as i64, later as i64]);
+
+    // 公開範囲だけを変えても予約は残る。下書きの切り替えでは取り消される
+    let other = owner.ok(Method::POST, "/api/pages", post(tl, Some(iso_in(3600)))).await["id"].as_i64().unwrap() as i32;
+    let other_path = format!("/api/pages/{other}/settings");
+    let set = |body: Value| owner.req(Method::PUT, &other_path, Some(body));
+    let (st, v) = set(json!({ "visibility": "members" })).await;
+    rep.eq("予約中に公開範囲を変える".into(), (st, v["publish_at"].is_string(), v["is_draft"].as_bool()), (200, true, Some(true)));
+    let (st, _) = w.c(Role::Insider).req(Method::PUT, &other_path, Some(json!({ "publish_at": null }))).await;
+    rep.eq("Insider が他の人の予約を取り消す".into(), st, 404);
+    let (st, v) = set(json!({ "publish_at": null })).await;
+    rep.eq("予約の取り消し（下書きのまま）".into(), (st, v["publish_at"].is_null(), v["is_draft"].as_bool()), (200, true, Some(true)));
+    let (st, v) = set(json!({ "publish_at": iso_in(7200) })).await;
+    rep.eq("下書きを予約にする".into(), (st, v["publish_at"].is_string(), v["is_draft"].as_bool()), (200, true, Some(true)));
+    let (st, _) = set(json!({ "publish_at": iso_in(-10) })).await;
+    rep.eq("予約を過去の日時に変える".into(), st, 400);
+    let (st, v) = set(json!({ "is_draft": false })).await;
+    rep.eq("下書きを外す（今すぐ公開）".into(), (st, v["publish_at"].is_null(), v["is_draft"].as_bool()), (200, true, Some(false)));
+
+    // API トークン（投稿だけ）でも予約できる
+    let (_, token) = make_token(w, Role::Owner, "post").await;
+    let api = Client::token(&w.base, &token);
+    let (st, _) = api
+        .req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "API から予約", "parent_id": tl, "publish_at": "2099-01-01T09:00:00+09:00" })))
+        .await;
+    rep.eq("API で1年より先の予約".into(), st, 400);
+    let (st, v2) = api
+        .req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "API から予約", "parent_id": tl, "publish_at": iso_in(3600) })))
+        .await;
+    rep.eq("API で予約".into(), (st, v2["publish_at"].is_string()), (201, true));
+
+    // 時刻を過ぎると公開される（1秒ごとの確認）
+    let mut published = false;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if seen(Role::Guest).await == (true, true) {
+            published = true;
+            break;
+        }
+    }
+    rep.eq("予約の時刻を過ぎるとゲストに見える".into(), published, true);
+    let (_, v) = owner.get(&format!("/api/pages/{sched}")).await;
+    rep.eq("公開後は下書きでない".into(), (v["is_draft"].as_bool(), v["publish_at"].is_null()), (Some(false), true));
+    let (_, feed) = guest.raw(Method::GET, &format!("/p/{tl}/feed.atom"), None).await;
+    rep.eq("公開後 フィード".into(), feed.contains(&entry), true);
+    let (_, sm) = guest.raw(Method::GET, "/sitemap.xml", None).await;
+    rep.eq("公開後 sitemap.xml".into(), sm.contains(&entry), true);
+    let (_, posts) = guest.get(&format!("/api/pages/{tl}/posts")).await;
+    let order: Vec<i64> = posts["posts"].as_array().unwrap().iter().filter_map(|p| p["id"].as_i64()).collect();
+    rep.eq("公開後 タイムラインの並び（公開日時の順）".into(), order.first().copied(), Some(sched as i64));
+    // 続きの読み込み（before）は、投稿日時の順で次を返す
+    let (_, rest) = guest.get(&format!("/api/pages/{tl}/posts?before={sched}")).await;
+    let rest: Vec<i64> = rest["posts"].as_array().unwrap().iter().filter_map(|p| p["id"].as_i64()).collect();
+    rep.eq("公開後 続きの読み込み".into(), rest.contains(&(later as i64)) && !rest.contains(&(sched as i64)), true);
+
+    // ゴミ箱から最上位に戻した予約投稿は、予約を取り消す（タイムラインの外で公開されないように。下書きのまま）
+    let tl2 = w.create(Role::Owner, "予約のタイムライン2", Vis::Group, None, "timeline", json!([])).await;
+    let x = owner.ok(Method::POST, "/api/pages", post(tl2, Some(iso_in(3)))).await["id"].as_i64().unwrap() as i32;
+    owner.ok(Method::DELETE, &format!("/api/pages/{x}"), json!(null)).await;
+    owner.ok(Method::DELETE, &format!("/api/pages/{tl2}"), json!(null)).await;
+    owner.ok(Method::POST, &format!("/api/trash/{x}/restore"), json!(null)).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (st, v) = owner.get(&format!("/api/pages/{x}")).await;
+    rep.eq(
+        "最上位に戻した予約投稿".into(),
+        (st, v["parent_id"].is_null(), v["is_draft"].as_bool(), v["publish_at"].is_null()),
+        (200, true, Some(true), true),
+    );
+    let (st, _) = guest.get(&format!("/api/pages/{x}")).await;
+    rep.eq("最上位に戻した予約投稿 ゲスト".into(), st, 404);
+
+    // sitemap.xml にタイムラインの投稿を入れない設定
+    let (_, mut site) = admin.get("/api/site").await;
+    site["sitemap_posts"] = json!("off");
+    admin.ok(Method::PUT, "/api/site", site.clone()).await;
+    let (_, sm) = guest.raw(Method::GET, "/sitemap.xml", None).await;
+    rep.eq(
+        "sitemap.xml 投稿を入れない設定".into(),
+        (sm.contains(&entry), sm.contains(&format!("{}/p/{tl}<", w.base))),
+        (false, true),
+    );
+    site["sitemap_posts"] = json!("on");
+    admin.ok(Method::PUT, "/api/site", site).await;
+}
+
 async fn oauth_approve(c: &Client, params: &Value, scope: &str, user_id: i64, pw: &str) -> (u16, Value) {
     let mut body = params.clone();
     body["grant_scope"] = json!(scope);
@@ -1516,6 +1665,7 @@ async fn access_matrix() {
     check_mcp(&env, &w, &fx, &mut rep).await;
     check_oauth(&env, &w, &mut rep).await;
     check_auth_failure_limit(&env, &w, &mut rep).await;
+    check_scheduled(&w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;
