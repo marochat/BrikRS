@@ -283,12 +283,14 @@
 - **運用の注意**：ページの内容は Anthropic・Google のサーバーを通ってやり取りされる。見える範囲は許可したユーザーと同じなので、自動投稿には、見せてよい範囲だけが見える API 専用ユーザーを使うのがよい
 - **実施**：
   - `post` 権限：`/api/v1/` は GET と新規作成・返信だけ（上書き・移動・ゴミ箱は `require_write`）。MCP の道具の表は `create_page`・`reply` だけ。トークンの画面で選べる
-  - Gemini の戻り先は `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-<Google のユーザー ID>-<サーバーのホスト名>` の形で、コネクタの詳細設定の「Copy redirect URI」で写せる（2026-12-06 調べ。第三者の記事）。事前登録でそのまま扱える
+  - Gemini の戻り先は `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-<Google のユーザー ID>-<サーバーのホスト名>` の形で、コネクタの詳細設定の「Copy redirect URI」で写せる（2026-12-06 調べ。第三者の記事）。事前登録でそのまま扱える（→ 本番で、写した URI を登録してつながった）
   - マイグレーション m20261206：`oauth_clients`（client_id・secret の SHA-256・名前・戻り先（改行区切り）・最大の権限・無効にした日時）と、`api_tokens` に `oauth_client_id`（ON DELETE CASCADE）・`refresh_hash`・`refresh_expires_at`
   - `backend/src/oauth.rs`：メタデータ（`/.well-known/oauth-protected-resource[/mcp]`・`/.well-known/oauth-authorization-server`）と `/oauth/token`（client_secret_basic・client_secret_post）。`/mcp` が有効で PUBLIC_URL があるときだけ（無ければ 404）。認可コードはメモリ（5分・1回だけ・1000個まで）。リフレッシュでは、アクセストークンとリフレッシュトークンの両方を作り直す（古いものはその場で使えなくなる）
   - `backend/src/api/oauth.rs`：同意画面の API（`/api/oauth/authorize`・`approve`・`deny`）と、管理画面のクライアント（`/api/admin/oauth-clients`）
   - 画面：同意画面 `OAuthConsent.tsx`、管理画面の「OAuth」タブ `OAuthClientsPanel.tsx`（どちらも遅延読み込み）。ログインの `?next=` で同意画面に戻る（同じサイトのパスだけ）
   - 結合テストに OAuth の行を足した（メタデータ・401 の resource_metadata・クライアントの登録・同意画面の検査・同意のパスワード／権限／誰として／CSRF・verifier 違い・secret 違い・発行・リフレッシュ・コードの使い回し・失効・API 専用ユーザーとして・クライアントの無効化）
+- **確認（2026-12-06、jagha・0.22.0）**：claude.ai（API 専用ユーザー claude・投稿だけ）と Gemini アプリ（API 専用ユーザー gemini・投稿だけ）の両方で、つないで投稿できた。claude.ai はプロトコル 2026-07-28、Gemini は 2025-11-25 で、Gemini は1回のやり取りで initialize を何度も送る（セッションを持たないので問題ない）。つなぎ方は README の「claude.ai・Gemini からつなぐ」
+  - 残り：時間をおいた後のリフレッシュ（ログの `oauth: token refreshed`。0.22.0 では debug でしか出ないので、ログの見直しの版から確かめる）
 
 ---
 

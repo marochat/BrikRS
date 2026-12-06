@@ -154,9 +154,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
     - 中では `/api/v1/` を同じプロセスの中で呼ぶので、見える範囲・回数制限・ログは `/api/v1/` と同じ。セッションを持たず（サーバーのメモリに何も残さない）、JSON で返す（SSE を使わない）
     - Host が `PUBLIC_URL` のホストの要求だけを受け付ける（未設定なら localhost だけ）。`Origin` が付いていれば、`PUBLIC_URL` と `MCP_ALLOWED_ORIGINS`（カンマ区切り）に無いものは 403（ブラウザからの DNS リバインディング対策）。Cookie が付いていれば 400、トークンが無い・使えなければ 401。無効のときは 404
     - **claude.ai・Gemini のコネクタ**（OAuth。`PUBLIC_URL` も要る）：BrikRS が OAuth の認可サーバーになる。クライアントは管理画面の「OAuth」で事前に登録する（動的登録は無い）
-      1. 管理画面の「OAuth」でクライアントを追加する。戻り先の URI は claude.ai なら `https://claude.ai/api/mcp/auth_callback`、Gemini はコネクタの詳細設定の「Copy redirect URI」で写したもの（アカウントごとに違う）。許す最大の権限は、自動投稿なら「投稿だけ」
-      2. 出てきた Client ID と Client secret（secret は一度だけ表示）を、コネクタの詳細設定に入れ、URL に `https://wiki.example.org/mcp` を入れる
-      3. つなぐと BrikRS の同意画面が開く。誰として（自分か、管理者なら API 専用ユーザー）・どの権限で許可するかを選び、現在のパスワードを入れる
+      - つなぎ方は下の「[claude.ai・Gemini からつなぐ](#claudeaigemini-からつなぐ)」
       - 発行するトークンは「アカウント」（API 専用ユーザーなら管理画面の「ユーザー」）のトークンの一覧に「OAuth：<クライアント名>」として出て、そこで失効させられる。アクセストークンは1時間、リフレッシュトークンは90日（使うたびに延びる）
       - 認可コード＋PKCE（S256 だけ）。コードは5分・1回だけで、使い回されたら1回目で出したトークンを失効させる。戻り先の URI は完全一致で比べ、一致しなければ戻り先へは送らない。クライアントを無効にすると、そのクライアントのトークンはすべて失効する。クライアントの権限を狭めると、発行済みのトークンも狭まる
       - ページの内容は Anthropic・Google のサーバーを通ってやり取りされる。自動投稿には、見せてよい範囲だけが見える API 専用ユーザーを使うのがよい
@@ -173,6 +171,58 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
   - 道具：読み取りは `search_pages`・`get_page`・`list_pages`（木の形。タイムラインの投稿は件数だけ、`include_posts` で全部）・`get_thread`・`recent_changes`。書き込みは `create_page`・`reply`・`move_page`・`trash_page` で、**書き込みトークンのときだけ出る**（読み取りトークンなら AI は書き込めない。投稿だけのトークンなら `create_page`・`reply` だけが出る）。既存ページの上書きは、Markdown で表せないものが消えるので道具にしていない
   - `trash_page` は、消すページのタイトルも渡す決まりで、今のタイトルと違えば何もしない（id の取り違え防止）。説明文で「1ページずつ利用者に確認してから」と指示している。消したものは画面のゴミ箱から戻せる
 - **定期的な掃除**（6時間ごと。`brikrs maintenance` で手動実行も可）：古いゴミ箱のページ、上限を超えた履歴、どのページ・履歴・スニペットからも使われていない画像（アップロードから24時間以上経ったもの）、期限切れのセッション。日数と件数は `TRASH_RETENTION_DAYS` / `REVISION_KEEP` で変更でき、0 で無効
+
+## claude.ai・Gemini からつなぐ
+
+claude.ai・Gemini のカスタムコネクタから、BrikRS の `/mcp` を OAuth でつなぐ手順（2026-12-06 に両方で接続・投稿を確認）。例の URL は `https://wiki.example.org` を自分の `PUBLIC_URL` に読み替える。
+
+**前提**：サーバーに `MCP_ENABLED=true` と `PUBLIC_URL`（https）を設定してある。起動ログに「OAuth：有効（issuer …）」と出ていれば OK。自動投稿に使うなら、管理画面の「ユーザー」で API 専用ユーザー（例：`claude`・`gemini`）を作っておくとよい（見せてよい範囲だけが見え、投稿者もそのユーザーになる）。
+
+### claude.ai
+
+1. **BrikRS でクライアントを作る**：管理画面の「OAuth」→「クライアントを追加」
+   - 名前：`claude.ai`（トークンの一覧に「OAuth：claude.ai」と出る）
+   - 戻り先の URI：`https://claude.ai/api/mcp/auth_callback`
+   - 許す最大の権限：自動投稿なら「投稿だけ」
+   - 「追加」で出る Client ID と Client secret を控える（**secret はこの1回しか表示されない**）
+2. **claude.ai にコネクタを足す**：「設定」→「コネクタ」→「カスタムコネクタを追加」
+   - URL：`https://wiki.example.org/mcp`（末尾の `/mcp` まで）
+   - 「詳細設定」の OAuth Client ID・OAuth Client Secret に、1 の値を入れる
+3. 「連携（接続）」を押すと、BrikRS の同意画面が開く（下の「同意画面」へ）
+
+### Gemini
+
+戻り先の URI が Google アカウントごとに違うので、**Gemini で URI を写す → BrikRS でクライアントを作る → Gemini に ID と secret を入れる**の順になる。
+
+1. **Gemini で戻り先の URI を写す**：「設定」→「コネクタ」→「+ Custom」
+   - URL：`https://wiki.example.org/mcp`
+   - 「Additional settings」→「Show more」の「Copy redirect URI」で写す（`https://oauth-redirect.googleusercontent.com/r/…` の形）。この画面は開いたままにしておく
+2. **BrikRS でクライアントを作る**：別のタブで管理画面の「OAuth」→「クライアントを追加」
+   - 名前：`Gemini`、戻り先の URI：1 で写したもの、許す最大の権限：自動投稿なら「投稿だけ」
+   - claude.ai 用とは別に作る（片方だけ無効にできる。トークンの一覧でどちら経由か分かる）
+3. **Gemini に戻って** Client ID・Client secret を入れて保存し、接続する → BrikRS の同意画面が開く
+
+### 同意画面（共通）
+
+- ログインしていなければ、ログインすると同じ画面に戻る
+- **誰として許可するか**：自分か、管理者なら API 専用ユーザー（自動投稿にはこちらを勧める）
+- **権限**：クライアントの最大まで選べる。「投稿だけ」は読み取りと、新しいページ・投稿の作成と返信だけ（上書き・移動・ゴミ箱はできない）
+- **現在のパスワード**（操作している人のもの）を入れて「許可」→ claude.ai・Gemini に戻って接続済みになる
+- 自分で始めていない「接続の許可」の画面が出たら、許可しない
+
+### つないだあと
+
+- チャットで「BrikRS で〇〇を検索して」「ミニブログに〇〇と投稿して」のように頼む。投稿者は同意画面で選んだユーザーになる
+- 発行したトークンは「アカウント」（API 専用ユーザーなら管理画面の「ユーザー」→ そのユーザーの「トークン」）に「OAuth：<クライアント名>」として出る。**接続を切るときはここで失効させる**（コネクタ側で外しただけでは、BrikRS のトークンは90日まで残る）。つなぎ直すと新しい行ができるので、古い行は失効させてよい
+- クライアントを「無効にする」と、そのクライアントのトークンはすべて失効する（claude.ai・Gemini 全体を止めたいとき）
+- ページの内容は Anthropic・Google のサーバーを通ってやり取りされる
+
+### うまくいかないとき
+
+- **「戻り先が一致しません」**：登録した戻り先の URI と、送られてきたものが一字一句違う。同意画面の URL の `redirect_uri=` の値（URL エンコードを戻したもの）を、クライアントの戻り先に足す（1行に1つ）
+- **コネクタ側で認証に失敗する**：Client ID・secret の写し間違い。secret が分からなくなったら、クライアントを作り直す
+- **「このクライアントは登録されていないか、無効です」**：管理画面でクライアントが「無効」になっていないか
+- どこで止まったかは、サーバーのログ（`docker logs <コンテナ>`）の `oauth:` の行で分かる（クライアントの作成 → `authorized` → `token issued` → `api: page created` の順に出る。1時間ごとに `token refreshed`、トークンの発行・リフレッシュの失敗は `token request failed` と理由）
 
 ## 設計メモ
 

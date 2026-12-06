@@ -114,7 +114,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,sea_orm=warn,sqlx=warn".into()),
+                .unwrap_or_else(|_| "info,sea_orm=warn,sqlx=warn,rmcp=warn".into()),
         )
         // syslog に流すときは色付けの制御文字を入れない
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))

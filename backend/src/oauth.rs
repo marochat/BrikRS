@@ -369,7 +369,13 @@ async fn token(
     if issuer().is_none() {
         return AppError::NotFound.into_response();
     }
-    match token_inner(&st, &headers, &form).await {
+    let result = token_inner(&st, &headers, &form).await;
+    // 失敗はログに残す（コネクタの接続が切れたときに、どこで止まったかを追えるように。secret・コード・トークンは出さない）
+    if let Err(TokenError::OAuth(e)) = &result {
+        let grant = form.get("grant_type").map(String::as_str).unwrap_or("-");
+        tracing::warn!(grant, error = e.error, "oauth: token request failed: {}", e.desc);
+    }
+    match result {
         Ok(v) => (StatusCode::OK, no_store(), Json(v)).into_response(),
         // クライアントの認証の失敗（secret の当て推量）だけを IP ごとに数える。API トークンの当て推量と同じ表。
         // 認証できたクライアントのコード・リフレッシュトークンの失敗は数えない（claude.ai などは少数の IP から来るので、
@@ -490,7 +496,7 @@ async fn token_inner(st: &AppState, headers: &HeaderMap, form: &HashMap<String, 
             if done.rows_affected != 1 {
                 return Err(bad("invalid_grant", "リフレッシュトークンが使えません（失効・期限切れを含む）").into());
             }
-            tracing::debug!(client = %client.name, token_id = id, "oauth: token refreshed");
+            tracing::info!(client = %client.name, token_id = id, "oauth: token refreshed");
             Ok(token_json(&access, &refresh, &scope))
         }
         Some(_) => Err(bad("unsupported_grant_type", "grant_type は authorization_code か refresh_token です").into()),
