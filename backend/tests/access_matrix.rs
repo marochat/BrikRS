@@ -1341,6 +1341,20 @@ async fn check_oauth(env: &Env, w: &World, rep: &mut Report) {
     rep.eq("OAuth リフレッシュ後のアクセストークン".into(), st, 200);
     let (st, _) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await;
     rep.eq("OAuth 古いリフレッシュトークン".into(), st, 400);
+    // 同じリフレッシュトークンで同時に送っても、通るのは1回だけ
+    let race_form = [("grant_type", "refresh_token"), ("refresh_token", refresh2.as_str())];
+    let ((a, ta), (b, tb)) = tokio::join!(oauth_token(base, client, &race_form), oauth_token(base, client, &race_form));
+    let mut sts = [a, b];
+    sts.sort();
+    rep.eq("OAuth 同時のリフレッシュ".into(), sts, [200, 400]);
+    let refresh2 = [ta, tb].into_iter().find_map(|t| t["refresh_token"].as_str().map(str::to_string)).unwrap_or_default();
+    let access2 = {
+        let (_, t) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", &refresh2)]).await;
+        let refreshed = t["refresh_token"].as_str().unwrap_or_default().to_string();
+        let a = t["access_token"].as_str().unwrap_or_default().to_string();
+        (a, refreshed)
+    };
+    let (access2, refresh2) = access2;
 
     // 使い回されたコード：1回目で出したトークンを失効させる
     let (st, _) = redeem(code, verifier.clone()).await;
@@ -1394,6 +1408,45 @@ async fn check_oauth(env: &Env, w: &World, rep: &mut Report) {
     rep.eq("OAuth 無効にしたクライアントの同意画面".into(), st, 400);
 }
 
+/// 当て推量の回数制限：数えるのは DB に無いトークンと、クライアントの認証の失敗だけ。
+/// 制限を超えても、正しいトークン・クライアントは通す（claude.ai などは少数の IP から来るので、他の人の接続を止めない）
+async fn check_auth_failure_limit(env: &Env, w: &World, rep: &mut Report) {
+    let srv = env.serve_with(&[("API_AUTH_FAIL_LIMIT", "3"), ("PUBLIC_URL", "{base}")]).await;
+    let base = srv.base.as_str();
+    let (_, good) = make_token(w, Role::Owner, "read").await;
+    let (revoked_id, revoked) = make_token(w, Role::Owner, "read").await;
+    w.c(Role::Owner).ok(Method::DELETE, &format!("/api/me/tokens/{revoked_id}"), json!(null)).await;
+    // 失効したトークン（本物）は何度送っても数えない
+    for i in 0..5 {
+        let (st, _) = Client::token(base, &revoked).get("/api/v1/me").await;
+        rep.eq(format!("回数制限 失効したトークン {i}"), st, 401);
+    }
+    // 無いトークンは3回まで 401、その後は 429
+    let bad = format!("brk_{}", "1".repeat(64));
+    for i in 0..3 {
+        let (st, _) = Client::token(base, &bad).get("/api/v1/me").await;
+        rep.eq(format!("回数制限 無いトークン {i}"), st, 401);
+    }
+    let (st, _) = Client::token(base, &bad).get("/api/v1/me").await;
+    rep.eq("回数制限 無いトークン（超えた後）".into(), st, 429);
+    // 超えた後も、正しいトークンは通る（/api/v1/ も /mcp も）
+    let (st, _) = Client::token(base, &good).get("/api/v1/me").await;
+    rep.eq("回数制限 超えた後の正しいトークン".into(), st, 200);
+    let (st, _, _) = mcp_raw(base, Some(&good), &rpc("tools/list", json!({})), &[]).await;
+    rep.eq("回数制限 超えた後の正しいトークンで /mcp".into(), st, 200);
+    // /oauth/token：secret 違いは同じ表で 429。正しいクライアントは通る（コードが違えば 400）
+    let admin = Client::login(base, "admin").await;
+    let (_, c) = admin
+        .req(Method::POST, "/api/admin/oauth-clients", Some(json!({ "name": "limit", "redirect_uris": ["http://localhost:9/cb"], "max_scope": "read" })))
+        .await;
+    let (cid, secret) = (c["client_id"].as_str().unwrap_or_default(), c["client_secret"].as_str().unwrap_or_default());
+    let form = [("grant_type", "refresh_token"), ("refresh_token", "brr_x")];
+    let (st, _) = oauth_token(base, (cid, "brs_wrong"), &form).await;
+    rep.eq("回数制限 超えた後の secret 違い".into(), st, 429);
+    let (st, v) = oauth_token(base, (cid, secret), &form).await;
+    rep.eq("回数制限 超えた後の正しいクライアント".into(), (st, v["error"].as_str()), (400, Some("invalid_grant")));
+}
+
 async fn oauth_approve(c: &Client, params: &Value, scope: &str, user_id: i64, pw: &str) -> (u16, Value) {
     let mut body = params.clone();
     body["grant_scope"] = json!(scope);
@@ -1437,6 +1490,7 @@ async fn access_matrix() {
     check_api_only_users(&w, &mut rep).await;
     check_mcp(&env, &w, &fx, &mut rep).await;
     check_oauth(&env, &w, &mut rep).await;
+    check_auth_failure_limit(&env, &w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

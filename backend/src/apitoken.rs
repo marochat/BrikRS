@@ -53,8 +53,10 @@ fn per_token() -> &'static WindowLimiter {
     L.get_or_init(|| WindowLimiter::new(env_u32("API_RATE_LIMIT", 120), Duration::from_secs(60)))
 }
 
-/// 認証に失敗した回数の制限（IP ごとに API_AUTH_FAIL_LIMIT 回／15分。既定 20）。
-/// 超えたら、正しいトークンでもその IP からはしばらく 429 にする（総当たりを遅くする）。OAuth の /oauth/token の失敗も数える
+/// 当て推量の回数の制限（IP ごとに API_AUTH_FAIL_LIMIT 回／15分。既定 20）。総当たりを遅くするためのもの。
+/// 数えるのは DB に無いトークン（と /oauth/token のクライアントの認証の失敗）だけ。期限切れ・失効したトークンは本物なので数えない。
+/// 超えても、正しいトークンは通す（claude.ai・Gemini などからの要求は少数の IP にまとまるので、
+/// 1つの接続の失敗で、同じ IP から来る他の人の接続まで止めないように）
 pub(crate) fn failures() -> &'static WindowLimiter {
     static L: OnceLock<WindowLimiter> = OnceLock::new();
     L.get_or_init(|| WindowLimiter::new(env_u32("API_AUTH_FAIL_LIMIT", 20), Duration::from_secs(15 * 60)))
@@ -105,9 +107,6 @@ pub async fn authenticate(parts: &Parts, state: &AppState) -> AppResult<TokenUse
         .map(|ConnectInfo(addr)| client_ip(*addr, &parts.headers, state.trust_proxy))
         .unwrap_or_default();
     let fail_key = format!("ip:{ip}");
-    if !failures().check(&fail_key) {
-        return Err(AppError::TooManyRequests);
-    }
     if CookieJar::from_headers(&parts.headers).get(SESSION_COOKIE).is_some() {
         return Err(AppError::BadRequest(
             "/api/v1/ と /mcp はトークンで使います。ログインの Cookie を一緒に送らないでください".into(),
@@ -115,6 +114,14 @@ pub async fn authenticate(parts: &Parts, state: &AppState) -> AppResult<TokenUse
     }
     let Some(auth) = parts.headers.get(header::AUTHORIZATION) else {
         return Err(AppError::InvalidToken);
+    };
+    // DB に無いトークン（当て推量）：制限を超えていれば 429、まだなら数えて 401
+    let guessed = || {
+        if !failures().check(&fail_key) {
+            return AppError::TooManyRequests;
+        }
+        failures().hit(&fail_key);
+        AppError::InvalidToken
     };
     let token = auth
         .to_str()
@@ -131,14 +138,16 @@ pub async fn authenticate(parts: &Parts, state: &AppState) -> AppResult<TokenUse
             .await?,
         None => None,
     };
-    let now = Utc::now();
-    // 無い・失効した・期限切れは、どれも同じ 401（どれだったかを知らせない）
-    let Some(tok) = found.filter(|t| t.revoked_at.is_none() && t.expires_at.is_none_or(|e| e > now)) else {
-        failures().hit(&fail_key);
-        return Err(AppError::InvalidToken);
+    let Some(tok) = found else {
+        return Err(guessed());
     };
+    let now = Utc::now();
+    // 失効した・期限切れは、無いときと同じ 401（どれだったかを知らせない）。本物のトークンなので失敗には数えない
+    // （OAuth のアクセストークンは1時間で切れ、クライアントは 401 を受けてからリフレッシュする）
+    if tok.revoked_at.is_some() || tok.expires_at.is_some_and(|e| e <= now) {
+        return Err(AppError::InvalidToken);
+    }
     let Some(u) = user::Entity::find_by_id(tok.user_id).one(&state.db).await? else {
-        failures().hit(&fail_key);
         return Err(AppError::InvalidToken);
     };
     if !per_token().allow(&tok.id.to_string()) {

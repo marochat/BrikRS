@@ -51,8 +51,19 @@ export function useRoute(): Route {
 
 export const pagePath = (id: number) => `/p/${id}`
 
-/** ログインの後に戻る先（?next=）。同じサイトの中のパスだけ（//evil.example のような別のサイトへは戻さない） */
-export function safeNext(next: string | null): string | null {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return null
-  return next
+/**
+ * ログインの後に戻る先（?next=）。同じサイトの中だけ（別のサイトへは戻さない）。
+ * 文字列の形で調べると、ブラウザが URL のタブ・改行を取り除くことで「/%09/evil.example」が「//evil.example」に
+ * 化けるので、ブラウザと同じ URL の解釈をしてから、同じ origin かを見る
+ */
+export function safeNext(next: string | null, origin = location.origin): string | null {
+  if (!next || !next.startsWith('/')) return null
+  let u: URL
+  try {
+    u = new URL(next, origin)
+  } catch {
+    return null
+  }
+  if (u.origin !== origin) return null
+  return u.pathname + u.search + u.hash
 }

@@ -23,7 +23,7 @@ use axum::{
 };
 use base64::Engine;
 use chrono::{Duration, Utc};
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -369,20 +369,20 @@ async fn token(
     if issuer().is_none() {
         return AppError::NotFound.into_response();
     }
-    let ip = client_ip(addr, &headers, st.trust_proxy);
-    let fail_key = format!("ip:{ip}");
-    if !apitoken::failures().check(&fail_key) {
-        return oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down", "失敗が多すぎます。しばらく待ってください").into_response();
-    }
     match token_inner(&st, &headers, &form).await {
         Ok(v) => (StatusCode::OK, no_store(), Json(v)).into_response(),
-        Err(TokenError::OAuth(e)) => {
-            // クライアントの認証・コード・リフレッシュトークンの失敗は、IP ごとに数える（総当たりを遅くする）
-            if matches!(e.status, StatusCode::UNAUTHORIZED | StatusCode::BAD_REQUEST) {
-                apitoken::failures().hit(&fail_key);
+        // クライアントの認証の失敗（secret の当て推量）だけを IP ごとに数える。API トークンの当て推量と同じ表。
+        // 認証できたクライアントのコード・リフレッシュトークンの失敗は数えない（claude.ai などは少数の IP から来るので、
+        // 1つの接続の失敗で他の人の接続まで止めないように）。正しいクライアントは、制限を超えていても通す
+        Err(TokenError::OAuth(e)) if e.status == StatusCode::UNAUTHORIZED => {
+            let fail_key = format!("ip:{}", client_ip(addr, &headers, st.trust_proxy));
+            if !apitoken::failures().check(&fail_key) {
+                return oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down", "失敗が多すぎます。しばらく待ってください").into_response();
             }
+            apitoken::failures().hit(&fail_key);
             e.into_response()
         }
+        Err(TokenError::OAuth(e)) => e.into_response(),
         Err(TokenError::App(e)) => e.into_response(),
     }
 }
@@ -475,13 +475,21 @@ async fn token_inner(st: &AppState, headers: &HeaderMap, form: &HashMap<String, 
             let scope = narrower(&row.scope, &client.max_scope).to_string();
             let (access, refresh) = (apitoken::new_token(), format!("{REFRESH_PREFIX}{}", random_token()));
             let id = row.id;
-            let mut am: api_token::ActiveModel = row.into();
-            am.token_hash = Set(sha256_hex(&access));
-            am.expires_at = Set(Some(now + ACCESS_TTL));
-            am.refresh_hash = Set(Some(sha256_hex(&refresh)));
-            am.refresh_expires_at = Set(Some(now + REFRESH_TTL));
-            am.scope = Set(scope.clone());
-            am.update(&st.db).await?;
+            // 読んだときのリフレッシュトークンのままのときだけ書き換える（同じリフレッシュトークンで同時に来ても、通るのは1回だけ）
+            let done = api_token::Entity::update_many()
+                .col_expr(api_token::Column::TokenHash, Expr::value(sha256_hex(&access)))
+                .col_expr(api_token::Column::ExpiresAt, Expr::value(now + ACCESS_TTL))
+                .col_expr(api_token::Column::RefreshHash, Expr::value(sha256_hex(&refresh)))
+                .col_expr(api_token::Column::RefreshExpiresAt, Expr::value(now + REFRESH_TTL))
+                .col_expr(api_token::Column::Scope, Expr::value(scope.clone()))
+                .filter(api_token::Column::Id.eq(id))
+                .filter(api_token::Column::RefreshHash.eq(sha256_hex(rt)))
+                .filter(api_token::Column::RevokedAt.is_null())
+                .exec(&st.db)
+                .await?;
+            if done.rows_affected != 1 {
+                return Err(bad("invalid_grant", "リフレッシュトークンが使えません（失効・期限切れを含む）").into());
+            }
             tracing::debug!(client = %client.name, token_id = id, "oauth: token refreshed");
             Ok(token_json(&access, &refresh, &scope))
         }
