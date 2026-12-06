@@ -358,6 +358,8 @@ async fn serve() -> anyhow::Result<()> {
     let mut app = Router::new()
         .nest("/api", api::router())
         .nest("/uploads", uploads)
+        // ユーザーアイコン（DB の data URL を JPEG で返す）
+        .route("/avatars/{id}", get(api::avatar::serve))
         // フィード、sitemap.xml・robots.txt と、共有用のタイトル・説明（OGP）入りの HTML
         .route("/feed.atom", get(public::site_feed))
         .route("/p/{id}/feed.atom", get(public::page_feed))

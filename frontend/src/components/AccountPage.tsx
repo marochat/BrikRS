@@ -7,6 +7,8 @@ import { APP_VERSION } from '../version'
 
 // ログインしている人しか使わないので、閲覧者の JS に入れない
 const ApiTokens = lazy(() => import('./ApiTokens'))
+// wasm を使うので、閲覧者の JS に入れない
+const AvatarEditor = lazy(() => import('./AvatarEditor'))
 
 export default function AccountPage() {
   const { me } = useApp()
@@ -42,6 +44,7 @@ export default function AccountPage() {
       </div>
       <VersionNotice />
       <DisplayNameSettings />
+      <AvatarSettings />
       <ThemeSettings />
       <TotpSettings />
       <Suspense fallback={null}>
@@ -129,6 +132,30 @@ function DisplayNameSettings() {
         </button>
       </div>
     </form>
+  )
+}
+
+/** 自分のアイコン（投稿・コメントの返信・編集履歴で名前の横に出る） */
+function AvatarSettings() {
+  const { me, setMe } = useApp()
+  if (!me) return null
+  return (
+    <div className="card shadow-sm">
+      <div className="card-header brand-font">アイコン</div>
+      <div className="card-body vstack gap-2">
+        <p className="muted small m-0">タイムラインの投稿・コメントの返信・編集履歴で、名前の横に出ます（閲覧者にも見えます）。</p>
+        <Suspense fallback={<p className="muted small m-0">読み込み中…</p>}>
+          <AvatarEditor
+            current={me.avatar}
+            name={me.display_name}
+            onSave={async (avatar) => {
+              const u = await api.setAvatar(avatar)
+              setMe({ ...me, avatar: u.avatar })
+            }}
+          />
+        </Suspense>
+      </div>
+    </div>
   )
 }
 

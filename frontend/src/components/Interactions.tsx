@@ -10,6 +10,7 @@ import {
 import { useApp } from '../AppContext'
 import { InteractionsContext as Ctx } from '../interactions'
 import { ago } from '../time'
+import Avatar from './Avatar'
 
 // タイムラインの投稿へのリアクションとゲストコメント（承認制）。
 // 受け付けるか・件数は、タイムラインの一覧やスレッドの応答に入っている interactions を Context で配る
@@ -321,7 +322,10 @@ export function GuestComments({ postId, openIfAny = false }: { postId: number; o
 function CommentHead({ c, children }: { c: GuestComment; children?: ReactNode }) {
   return (
     <header className="guest-comment-head">
-      <span className="timeline-author">{c.name}</span>
+      <span className="timeline-author">
+        {c.is_staff && <Avatar url={c.avatar} name={c.name} size={20} />}
+        {c.name}
+      </span>
       {c.is_staff && <span className="badge text-bg-primary">管理人</span>}
       <span className="muted" title={new Date(c.created_at).toLocaleString('ja-JP')}>
         {ago(c.created_at)}

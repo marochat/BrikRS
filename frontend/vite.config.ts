@@ -30,6 +30,8 @@ export default defineConfig({
     proxy: {
       '/api': backend,
       '/uploads': backend,
+      // ユーザーアイコン
+      '/avatars': backend,
       '^/(p/\\d+/)?feed\\.atom$': backend,
       '/sitemap.xml': backend,
       '/robots.txt': backend,

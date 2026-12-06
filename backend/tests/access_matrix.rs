@@ -963,6 +963,84 @@ async fn check_api_only_users(w: &World, rep: &mut Report) {
     rep.eq("API 専用にしながら管理者にはできない".into(), st, 400);
 }
 
+/// 128×128 の JPEG もどき（サーバーの検査はマーカーしか見ない）
+fn fake_avatar(w: u16, h: u16) -> Vec<u8> {
+    let mut v = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
+    v.extend(h.to_be_bytes());
+    v.extend(w.to_be_bytes());
+    v.extend([0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
+    v
+}
+
+async fn check_avatars(w: &World, rep: &mut Report) {
+    use brikrs_core::avatar::to_data_url;
+    let (owner, admin, guest) = (w.c(Role::Owner), w.c(Role::Admin), w.c(Role::Guest));
+    let set = |v: Value| Some(json!({ "avatar": v }));
+    let jpeg = fake_avatar(128, 128);
+    let (_, me) = owner.get("/api/me").await;
+    let owner_id = me["user"]["id"].as_i64().unwrap_or_default();
+    rep.eq("最初はアイコンが無い".into(), me["user"]["avatar"].is_null(), true);
+
+    // 自分のアイコン
+    let (st, u) = owner.req(Method::PUT, "/api/me/avatar", set(json!(to_data_url(&jpeg)))).await;
+    let url = u["avatar"].as_str().unwrap_or_default().to_string();
+    rep.eq("自分のアイコンを設定".into(), (st, url.starts_with(&format!("/avatars/{owner_id}?v="))), (200, true));
+    let (_, me) = owner.get("/api/me").await;
+    rep.eq("アイコンが /api/me に出る".into(), me["user"]["avatar"].as_str(), Some(url.as_str()));
+    for (what, body) in [
+        ("PNG の data URL", json!("data:image/png;base64,iVBORw0KGgo=")),
+        ("大きさの違う JPEG", json!(to_data_url(&fake_avatar(64, 64)))),
+        ("上限を超える JPEG", json!(to_data_url(&[jpeg[..2].to_vec(), vec![0; 33 * 1024], jpeg[2..].to_vec()].concat()))),
+        ("data URL でない", json!("https://example.com/a.jpg")),
+    ] {
+        rep.eq(format!("アイコンに{what}"), owner.req(Method::PUT, "/api/me/avatar", set(body)).await.0, 400);
+    }
+    rep.eq("Guest がアイコンを設定".into(), guest.req(Method::PUT, "/api/me/avatar", set(json!(to_data_url(&jpeg)))).await.0, 401);
+
+    // 配信（ログイン不要）。?v= が今のものなら長くキャッシュ
+    let fetch = |path: String| async move {
+        let res = reqwest::get(format!("{}{path}", w.base)).await.unwrap();
+        let st = res.status().as_u16();
+        let h = |k: header::HeaderName| res.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+        let (ct, cc) = (h(header::CONTENT_TYPE), h(header::CACHE_CONTROL));
+        (st, ct, cc, res.bytes().await.unwrap_or_default().to_vec())
+    };
+    let (st, ct, cc, body) = fetch(url.clone()).await;
+    rep.eq("アイコンの配信".into(), (st, ct.as_str(), cc.contains("immutable"), body == jpeg), (200, "image/jpeg", true, true));
+    let (st, _, cc, _) = fetch(format!("/avatars/{owner_id}?v=old")).await;
+    rep.eq("古い ?v= ではキャッシュさせない".into(), (st, cc.as_str()), (200, "no-cache"));
+
+    // 投稿者・コメントの管理者の返信に出る
+    let pid = w.fresh(Role::Owner, Vis::Public, None).await;
+    let (_, p) = guest.get(&format!("/api/pages/{pid}")).await;
+    rep.eq("ページの作った人のアイコン".into(), p["created_by_avatar"].as_str(), Some(url.as_str()));
+    let (_, revs) = owner.get(&format!("/api/pages/{pid}/revisions")).await;
+    if let Some(r) = revs.as_array().and_then(|a| a.first()) {
+        rep.eq("編集履歴の編集した人のアイコン".into(), r["created_by_avatar"].as_str(), Some(url.as_str()));
+    }
+
+    // API 専用ユーザーは管理者が設定する。ログインできる人のものは本人だけ
+    let (_, users) = admin.get("/api/users").await;
+    let id_of = |name: &str| {
+        users.as_array().into_iter().flatten().find(|u| u["username"] == name).and_then(|u| u["id"].as_i64()).unwrap_or_default()
+    };
+    let (svc, alice) = (id_of("svc"), id_of("alice"));
+    let (st, u) = admin.req(Method::PUT, &format!("/api/users/{svc}/avatar"), set(json!(to_data_url(&jpeg)))).await;
+    rep.eq("管理者が API 専用ユーザーのアイコンを設定".into(), (st, u["avatar"].is_string()), (200, true));
+    rep.eq("管理者がログインできる人のアイコンを設定".into(), admin.req(Method::PUT, &format!("/api/users/{alice}/avatar"), set(Value::Null)).await.0, 400);
+    rep.eq("Owner が API 専用ユーザーのアイコンを設定".into(), owner.req(Method::PUT, &format!("/api/users/{svc}/avatar"), set(Value::Null)).await.0, 403);
+    let (_, users) = admin.get("/api/users").await;
+    let listed = users.as_array().into_iter().flatten().find(|u| u["username"] == "svc").map(|u| u["avatar"].is_string());
+    rep.eq("ユーザーの一覧にアイコン".into(), listed, Some(true));
+
+    // 削除
+    let (st, u) = owner.req(Method::PUT, "/api/me/avatar", set(Value::Null)).await;
+    rep.eq("自分のアイコンを削除".into(), (st, u["avatar"].is_null()), (200, true));
+    rep.eq("削除したアイコンの配信".into(), fetch(url).await.0, 404);
+    let (_, p) = guest.get(&format!("/api/pages/{pid}")).await;
+    rep.eq("削除後のページの作った人のアイコン".into(), p["created_by_avatar"].is_null(), true);
+}
+
 async fn check_writes(w: &World, rep: &mut Report) {
     // ロック中のページも、公開範囲としては公開
     #[derive(Clone, Copy, Debug)]
@@ -1662,6 +1740,7 @@ async fn access_matrix() {
     check_token_writes(&w, &mut rep).await;
     check_api_only_users(&w, &mut rep).await;
     check_display_name(&w, &mut rep).await;
+    check_avatars(&w, &mut rep).await;
     check_mcp(&env, &w, &fx, &mut rep).await;
     check_oauth(&env, &w, &mut rep).await;
     check_auth_failure_limit(&env, &w, &mut rep).await;

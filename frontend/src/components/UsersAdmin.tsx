@@ -1,9 +1,12 @@
 import { Fragment, Suspense, lazy, useEffect, useState } from 'react'
 import { api, type User } from '../api'
 import { useApp } from '../AppContext'
+import Avatar from './Avatar'
 
 // 閲覧者の JS に入れないよう、トークンの欄は開いたときに読み込む
 const ApiTokens = lazy(() => import('./ApiTokens'))
+// wasm を使うので開いたときに読み込む
+const AvatarEditor = lazy(() => import('./AvatarEditor'))
 
 const emptyForm = { username: '', display_name: '', password: '', is_admin: false, api_only: false }
 
@@ -14,6 +17,8 @@ export default function UsersAdmin() {
   const [error, setError] = useState<string | null>(null)
   // トークンの欄を開いているユーザー
   const [tokensOf, setTokensOf] = useState<number | null>(null)
+  // アイコンの欄を開いている API 専用ユーザー
+  const [avatarOf, setAvatarOf] = useState<number | null>(null)
 
   const load = () =>
     api
@@ -103,6 +108,7 @@ export default function UsersAdmin() {
                   <tr>
                     <td>{u.username}</td>
                     <td>
+                      <Avatar url={u.avatar} name={u.display_name} size={22} className="me-2" />
                       {u.display_name}
                       <button className="btn btn-sm btn-link py-0 px-1 align-baseline" title="表示名を変更" onClick={() => rename(u)}>
                         変更
@@ -127,6 +133,15 @@ export default function UsersAdmin() {
                       >
                         トークン
                       </button>
+                      {u.api_only && (
+                        <button
+                          className={`btn btn-sm ms-1 ${avatarOf === u.id ? 'btn-secondary' : 'btn-outline-secondary'}`}
+                          title="API 専用ユーザーのアイコン（ログインできる人は本人が「アカウント」で設定します）"
+                          onClick={() => setAvatarOf(avatarOf === u.id ? null : u.id)}
+                        >
+                          アイコン
+                        </button>
+                      )}
                       <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => resetPassword(u)}>
                         {u.api_only ? 'パスワードを設定' : 'パスワード再設定'}
                       </button>
@@ -147,6 +162,22 @@ export default function UsersAdmin() {
                       )}
                     </td>
                   </tr>
+                  {avatarOf === u.id && u.api_only && (
+                    <tr>
+                      <td colSpan={6} className="bg-body-tertiary">
+                        <Suspense fallback={<p className="muted small m-0">読み込み中…</p>}>
+                          <AvatarEditor
+                            current={u.avatar}
+                            name={u.display_name}
+                            onSave={async (avatar) => {
+                              await api.setUserAvatar(u.id, avatar)
+                              await load()
+                            }}
+                          />
+                        </Suspense>
+                      </td>
+                    </tr>
+                  )}
                   {tokensOf === u.id && (
                     <tr>
                       <td colSpan={6} className="bg-body-tertiary">

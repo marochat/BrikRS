@@ -3,6 +3,7 @@ import { api, type PageDetail, type Revision, type RevisionSummary } from '../ap
 import { displayTitle } from '../AppContext'
 import BlockView from './BlockView'
 import Modal from './Modal'
+import Avatar from './Avatar'
 
 type Props = {
   pageId: number
@@ -58,7 +59,10 @@ export default function HistoryDialog({ pageId, onClose, onRestored, canRestore 
                   {fmt(r.updated_at)}
                   {i === 0 && <span className="badge text-bg-primary ms-2">最新</span>}
                 </span>
-                <span className="history-who">{r.created_by ?? '（削除されたユーザー）'}</span>
+                <span className="history-who">
+                  {r.created_by && <Avatar url={r.created_by_avatar} name={r.created_by} size={18} className="me-1" />}
+                  {r.created_by ?? '（削除されたユーザー）'}
+                </span>
               </button>
             </li>
           ))}

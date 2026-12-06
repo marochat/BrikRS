@@ -4,6 +4,7 @@ import { useApp } from '../AppContext'
 import { navigate, useRoute } from '../router'
 import { flushAll } from '../saves'
 import SiteLogo from './SiteLogo'
+import Avatar from './Avatar'
 
 /** 上部の共通ナビゲーション。狭い画面では右のボタンで開閉し、左のボタンでページ一覧を開く */
 export default function NavBar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
@@ -82,7 +83,11 @@ export default function NavBar({ onOpenSidebar }: { onOpenSidebar: () => void })
               <>
                 <li className="nav-item">
                   <a className={`nav-link brand-font${active('account')}`} href="/account" onClick={go('/account')}>
-                    アカウント <span className="text-body-secondary small ms-1">{me.display_name}</span>
+                    アカウント{' '}
+                    <span className="text-body-secondary small ms-1">
+                      <Avatar url={me.avatar} name={me.display_name} size={20} className="me-1" />
+                      {me.display_name}
+                    </span>
                   </a>
                 </li>
                 <li className="nav-item">

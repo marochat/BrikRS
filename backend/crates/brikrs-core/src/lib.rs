@@ -3,6 +3,7 @@
 //! サーバー（backend）と、これから作るブラウザ向けの wasm で同じ実装を使うため、ここには
 //! tokio・SeaORM・乱数・日時に依存するものを入れない（`cargo build --target wasm32-unknown-unknown -p brikrs-core` が通ること）。
 //!
+//! - avatar：ユーザーアイコン（JPEG の data URL）の作成と検査
 //! - sanitize：ブロック JSON の保存前の検査（URL のスキーム、埋め込みの値）
 //! - plaintext：検索用のテキストの取り出し
 //! - refs：本文からの参照（ページリンク・画像）の取り出し
@@ -11,6 +12,7 @@
 //! - youtube・gmaps・tweet：埋め込みの URL の解析と値の検査
 //! - html：HTML の文字参照の解読
 
+pub mod avatar;
 pub mod embed;
 pub mod gmaps;
 pub mod html;

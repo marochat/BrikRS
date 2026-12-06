@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::{AppState, entity::user};
 
+pub(crate) mod avatar;
 mod bookmark;
 mod comments;
 mod gist;
@@ -48,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .route("/me/password", post(session::change_password))
         .route("/me/theme", put(session::set_theme))
         .route("/me/display-name", put(session::set_display_name))
+        .route("/me/avatar", put(avatar::set_mine))
         .route("/login", post(session::login))
         .route("/login/totp", post(session::login_totp))
         .route("/me/totp", get(totp::status))
@@ -109,6 +111,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", put(users::update).delete(users::delete))
+        .route("/users/{id}/avatar", put(avatar::set_for_user))
         .route("/users/{id}/tokens", get(tokens::admin_list).post(tokens::admin_create))
         .route("/users/{id}/tokens/{token_id}", axum::routing::delete(tokens::admin_revoke))
         .route("/groups", get(groups::list).post(groups::create))
@@ -143,11 +146,14 @@ pub struct PublicUser {
     pub theme: String,
     /// パスワードでログインできない、API トークンだけで使うユーザー
     pub api_only: bool,
+    /// アイコンの URL（/avatars/<id>?v=…）。無ければ null
+    pub avatar: Option<String>,
 }
 
 impl From<user::Model> for PublicUser {
     fn from(u: user::Model) -> Self {
         let api_only = u.api_only();
+        let avatar = u.avatar_url();
         Self {
             id: u.id,
             username: u.username,
@@ -156,6 +162,7 @@ impl From<user::Model> for PublicUser {
             totp_enabled: u.totp_secret.is_some(),
             theme: u.theme.unwrap_or_else(|| "auto".into()),
             api_only,
+            avatar,
         }
     }
 }

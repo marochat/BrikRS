@@ -24,6 +24,8 @@ pub struct RevisionSummary {
     title: String,
     icon: String,
     created_by: Option<String>,
+    /// 編集した人のアイコンの URL。無ければ null
+    created_by_avatar: Option<String>,
     started_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -42,16 +44,20 @@ pub async fn list(
         .limit(LIST_LIMIT)
         .all(&st.db)
         .await?;
-    let names = pages::user_names(&st.db, revs.iter().map(|r| r.created_by)).await?;
+    let names = pages::user_cards(&st.db, revs.iter().map(|r| r.created_by)).await?;
     Ok(Json(
         revs.into_iter()
-            .map(|r| RevisionSummary {
-                id: r.id,
-                created_by: r.created_by.and_then(|i| names.get(&i).cloned()),
-                title: r.title,
-                icon: r.icon,
-                started_at: r.started_at,
-                updated_at: r.updated_at,
+            .map(|r| {
+                let card = r.created_by.and_then(|i| names.get(&i));
+                RevisionSummary {
+                    id: r.id,
+                    created_by: card.map(|c| c.name.clone()),
+                    created_by_avatar: card.and_then(|c| c.avatar.clone()),
+                    title: r.title,
+                    icon: r.icon,
+                    started_at: r.started_at,
+                    updated_at: r.updated_at,
+                }
             })
             .collect(),
     ))

@@ -217,6 +217,10 @@ pub struct PublicComment {
     created_at: DateTime<Utc>,
     /// 管理者の返信
     is_staff: bool,
+    /// 管理者の返信なら、その人のアイコンの URL（ゲストのコメントは常に null）
+    avatar: Option<String>,
+    #[serde(skip)]
+    user_id: Option<i32>,
     replies: Vec<PublicComment>,
 }
 
@@ -228,9 +232,23 @@ impl PublicComment {
             body: c.body,
             created_at: c.created_at,
             is_staff: c.user_id.is_some(),
+            avatar: None,
+            user_id: c.user_id,
             replies: vec![],
         }
     }
+}
+
+/// 管理者の返信にアイコンの URL を入れる
+async fn fill_avatars(db: &sea_orm::DatabaseConnection, list: &mut [PublicComment]) -> AppResult<()> {
+    let ids = list.iter().flat_map(|c| std::iter::once(c.user_id).chain(c.replies.iter().map(|r| r.user_id)));
+    let cards = super::pages::user_cards(db, ids.collect::<Vec<_>>()).await?;
+    fn fill(c: &mut PublicComment, cards: &std::collections::HashMap<i32, super::pages::UserCard>) {
+        c.avatar = c.user_id.and_then(|i| cards.get(&i)).and_then(|u| u.avatar.clone());
+        c.replies.iter_mut().for_each(|r| fill(r, cards));
+    }
+    list.iter_mut().for_each(|c| fill(c, &cards));
+    Ok(())
 }
 
 /// 投稿の公開中のコメント（古い順）と、その下の管理者の返信。受け付けていなければ空
@@ -250,7 +268,9 @@ pub async fn list(State(st): State<AppState>, Path(id): Path<i32>) -> AppResult<
         .order_by_asc(comment::Column::Id)
         .all(&st.db)
         .await?;
-    Ok(Json(json!({ "enabled": true, "comments": thread(rows) })))
+    let mut comments = thread(rows);
+    fill_avatars(&st.db, &mut comments).await?;
+    Ok(Json(json!({ "enabled": true, "comments": comments })))
 }
 
 /// 返信を親の下に入れる（返信は1段まで。親が見えない返信は出さない）
@@ -625,7 +645,9 @@ pub async fn reply(
     }
     .insert(&st.db)
     .await?;
-    Ok(Json(PublicComment::from(c)))
+    let mut c = PublicComment::from(c);
+    c.avatar = cu.user.avatar_url();
+    Ok(Json(c))
 }
 
 #[cfg(test)]

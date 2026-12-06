@@ -11,6 +11,8 @@ export type User = {
   theme: ThemePref
   /** パスワードでログインできない、API トークンだけで使うユーザー */
   api_only: boolean
+  /** アイコンの URL（/avatars/<id>?v=…）。無ければ null */
+  avatar: string | null
 }
 
 export type PageSummary = {
@@ -140,6 +142,8 @@ export type GuestComment = {
   created_at: string
   /** 管理者の返信 */
   is_staff: boolean
+  /** 管理者の返信なら、その人のアイコンの URL */
+  avatar: string | null
   replies: GuestComment[]
 }
 
@@ -197,6 +201,8 @@ export type PageDetail = {
   icon: string
   content: unknown[]
   created_by: string | null
+  /** 作った人のアイコンの URL。無ければ null */
+  created_by_avatar: string | null
   /** 作った人の id（下書き・公開範囲を変えられるのは、作った人と管理者） */
   created_by_id: number | null
   updated_by: string | null
@@ -251,6 +257,8 @@ export type RevisionSummary = {
   title: string
   icon: string
   created_by: string | null
+  /** 編集した人のアイコンの URL。無ければ null */
+  created_by_avatar: string | null
   started_at: string
   updated_at: string
 }
@@ -417,6 +425,8 @@ export const api = {
   },
   setTheme: (theme: ThemePref) => request<User>('PUT', '/me/theme', { theme }),
   setDisplayName: (display_name: string) => request<User>('PUT', '/me/display-name', { display_name }),
+  /** 自分のアイコン（JPEG 128px の data URL。null で削除） */
+  setAvatar: (avatar: string | null) => request<User>('PUT', '/me/avatar', { avatar }),
   changePassword: (current_password: string, new_password: string) =>
     request('POST', '/me/password', { current_password, new_password }),
 
@@ -609,6 +619,8 @@ export const api = {
   ) =>
     request<User>('PUT', `/users/${id}`, patch),
   deleteUser: (id: number) => request('DELETE', `/users/${id}`),
+  /** API 専用ユーザーのアイコン（管理者） */
+  setUserAvatar: (id: number, avatar: string | null) => request<User>('PUT', `/users/${id}/avatar`, { avatar }),
 
   /** グループの一覧（ログインしている人なら誰でも。作成・変更・削除は管理者だけ） */
   listGroups: () => request<Group[]>('GET', '/groups'),

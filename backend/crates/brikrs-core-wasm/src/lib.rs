@@ -24,3 +24,20 @@ pub fn frame_src() -> String {
 pub fn embed_from_input(kind: &str, input: &str) -> Option<String> {
     brikrs_core::embed::from_input(kind, input).map(|v| v.to_string())
 }
+
+/// ユーザーアイコンを作る。rgba はブラウザの canvas で円の外接正方形を切り取ったもの（一辺 size、
+/// 128〜512px 程度）。白地に重ねて 128px に縮め、JPEG（品質 85）の data URL（埋込テキスト）にして返す。
+/// 返す前にサーバーと同じ検査（brikrs_core::avatar::parse_data_url）を通す
+#[wasm_bindgen(js_name = avatarFromRgba)]
+pub fn avatar_from_rgba(rgba: &[u8], size: u32) -> Result<String, JsError> {
+    use brikrs_core::avatar;
+    let rgb = avatar::flatten_and_resize(rgba, size).map_err(JsError::new)?;
+    let mut jpeg = Vec::new();
+    let side = avatar::SIZE as u16;
+    jpeg_encoder::Encoder::new(&mut jpeg, 85)
+        .encode(&rgb, side, side, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| JsError::new(&format!("JPEG にできませんでした：{e}")))?;
+    let url = avatar::to_data_url(&jpeg);
+    avatar::parse_data_url(&url).map_err(JsError::new)?;
+    Ok(url)
+}

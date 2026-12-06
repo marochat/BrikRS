@@ -1,11 +1,12 @@
 // brikrs-core（サーバーと同じ Rust の処理）を wasm で使う。
-// 閲覧者には配らない：このファイルは Editor（遅延読み込み）と、そこから開くダイアログからだけ import する。
+// 閲覧者には配らない：このファイルは Editor（遅延読み込み）と、そこから開くダイアログ、
+// アイコンの切り取り（AvatarEditor、遅延読み込み）からだけ import する。
 // wasm 本体（.wasm）は loadCore() を初めて呼んだときに読み込む。
 // src/wasm/ は `npm run wasm` で作る（`npm run dev` の前にも自動で走る）
 
 import { useEffect, useState } from 'react'
 // `import * as` にすると、名前空間を作る補助関数が閲覧者の JS（index）に入るので、名前を並べて import する
-import init, { embedFromInput, frameSrc, version } from './wasm/brikrs_core_wasm'
+import init, { avatarFromRgba, embedFromInput, frameSrc, version } from './wasm/brikrs_core_wasm'
 import type { MapProps } from './gmaps'
 import { APP_VERSION } from './version'
 
@@ -24,6 +25,11 @@ const core = {
     const json = embedFromInput(kind, input)
     return json === undefined ? null : (JSON.parse(json) as EmbedInputs[K])
   },
+  /**
+   * ユーザーアイコンを作る：切り取った正方形の RGBA（一辺 size）を 128px の JPEG にして data URL で返す
+   * （サーバーと同じ検査を通したもの）。作れなければ例外
+   */
+  avatarFromRgba,
 }
 export type Core = typeof core
 

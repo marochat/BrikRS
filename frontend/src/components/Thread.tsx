@@ -7,6 +7,7 @@ import { ago } from '../time'
 import BlockView from './BlockView'
 import { scheduleLabel } from '../schedule'
 import { ReactionBar } from './Interactions'
+import Avatar from './Avatar'
 
 // 返信欄は BlockNote を使うので、編集者が開いたときに初めて読み込む
 const QuickPost = lazy(() => import('./Editor').then((m) => ({ default: m.QuickPost })))
@@ -122,7 +123,12 @@ export function PostHead({
     <header className="timeline-post-head">
       {lead}
       {/* 作成者が無い投稿（初期データ、削除されたユーザー）は名前を出さない */}
-      {p.created_by && <span className="timeline-author">{p.created_by}</span>}
+      {p.created_by && (
+        <span className="timeline-author">
+          <Avatar url={p.created_by_avatar} name={p.created_by} size={22} />
+          {p.created_by}
+        </span>
+      )}
       <a
         className="timeline-time"
         href={pagePath(p.id)}

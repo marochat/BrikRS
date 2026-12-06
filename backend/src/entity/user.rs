@@ -21,6 +21,8 @@ pub struct Model {
     pub totp_recovery: Option<String>,
     /// カラーテーマ（auto / light / dark）。None は auto
     pub theme: Option<String>,
+    /// アイコン（user_avatars）の SHA-256 の先頭。None ならアイコン無し。配信の URL の ?v= に使う
+    pub avatar_hash: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}
@@ -30,4 +32,13 @@ impl Model {
     pub fn api_only(&self) -> bool {
         self.password_hash == crate::auth::NO_PASSWORD
     }
+
+    /// アイコンの URL（/avatars/<id>?v=<ハッシュ>）。無ければ None
+    pub fn avatar_url(&self) -> Option<String> {
+        avatar_url(self.id, self.avatar_hash.as_deref())
+    }
+}
+
+pub fn avatar_url(id: i32, hash: Option<&str>) -> Option<String> {
+    hash.map(|h| format!("/avatars/{id}?v={h}"))
 }

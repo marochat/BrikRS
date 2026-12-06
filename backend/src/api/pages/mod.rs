@@ -153,7 +153,23 @@ pub async fn user_names(
     db: &impl ConnectionTrait,
     ids: impl IntoIterator<Item = Option<i32>>,
 ) -> AppResult<HashMap<i32, String>> {
-    let ids: Vec<i32> = ids.into_iter().flatten().collect();
+    Ok(user_cards(db, ids).await?.into_iter().map(|(id, c)| (id, c.name)).collect())
+}
+
+/// 表示名とアイコンの URL（投稿者・編集者の表示用）
+#[derive(Clone)]
+pub struct UserCard {
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
+pub async fn user_cards(
+    db: &impl ConnectionTrait,
+    ids: impl IntoIterator<Item = Option<i32>>,
+) -> AppResult<HashMap<i32, UserCard>> {
+    let mut ids: Vec<i32> = ids.into_iter().flatten().collect();
+    ids.sort_unstable();
+    ids.dedup();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -162,7 +178,10 @@ pub async fn user_names(
         .all(db)
         .await?
         .into_iter()
-        .map(|u| (u.id, u.display_name))
+        .map(|u| {
+            let avatar = u.avatar_url();
+            (u.id, UserCard { name: u.display_name, avatar })
+        })
         .collect())
 }
 
@@ -174,6 +193,8 @@ pub struct PageDetail {
     icon: String,
     content: Value,
     created_by: Option<String>,
+    /// 作った人のアイコンの URL（/avatars/<id>?v=…）。無ければ null
+    created_by_avatar: Option<String>,
     /// 作った人の id（公開範囲を変えられるかを画面で判断する用）
     created_by_id: Option<i32>,
     updated_by: Option<String>,
@@ -208,7 +229,7 @@ pub async fn detail(db: &impl ConnectionTrait, p: page::Model) -> AppResult<Page
 
 /// 複数のページをまとめて（ユーザー名・グループの取得を1回で済ませる）
 pub async fn details(db: &impl ConnectionTrait, ps: Vec<page::Model>) -> AppResult<Vec<PageDetail>> {
-    let names = user_names(db, ps.iter().flat_map(|p| [p.created_by, p.updated_by])).await?;
+    let names = user_cards(db, ps.iter().flat_map(|p| [p.created_by, p.updated_by])).await?;
     let group_pages: Vec<i32> = ps.iter().filter(|p| p.visibility == access::GROUPS).map(|p| p.id).collect();
     let mut groups: HashMap<i32, Vec<i32>> = HashMap::new();
     if !group_pages.is_empty() {
@@ -233,8 +254,8 @@ pub async fn details(db: &impl ConnectionTrait, ps: Vec<page::Model>) -> AppResu
         .collect())
 }
 
-fn detail_with(p: page::Model, names: &HashMap<i32, String>, group_ids: Vec<i32>) -> PageDetail {
-    let name_of = |id: Option<i32>| id.and_then(|i| names.get(&i).cloned());
+fn detail_with(p: page::Model, names: &HashMap<i32, UserCard>, group_ids: Vec<i32>) -> PageDetail {
+    let name_of = |id: Option<i32>| id.and_then(|i| names.get(&i)).map(|c| c.name.clone());
     PageDetail {
         id: p.id,
         parent_id: p.parent_id,
@@ -243,6 +264,7 @@ fn detail_with(p: page::Model, names: &HashMap<i32, String>, group_ids: Vec<i32>
         // 壊れたJSONが入っていても閲覧画面は落とさない
         content: serde_json::from_str(&p.content).unwrap_or_else(|_| json!([])),
         created_by: name_of(p.created_by),
+        created_by_avatar: p.created_by.and_then(|i| names.get(&i)).and_then(|c| c.avatar.clone()),
         created_by_id: p.created_by,
         updated_by: name_of(p.updated_by),
         created_at: p.created_at,

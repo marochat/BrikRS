@@ -2103,14 +2103,65 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
 .timeline-post-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  /* アイコンがあるので、上下中央で揃える */
+  align-items: center;
   gap: 8px;
   padding: 0 16px 6px;
   font-size: 13px;
 }
 
 .timeline-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 600;
+}
+
+/* ユーザーアイコン（Avatar.tsx）。保存は正方形で、丸く見せるのはここ */
+.avatar {
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: middle;
+  background: var(--bs-secondary-bg);
+}
+
+.avatar-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+/* アイコンの切り取り（AvatarEditor.tsx）：円の外を暗くする */
+.avatar-crop {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bs-secondary-bg);
+  touch-action: none;
+}
+
+.avatar-crop canvas {
+  display: block;
+  cursor: grab;
+}
+
+.avatar-crop canvas:active {
+  cursor: grabbing;
+}
+
+.avatar-crop-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.55);
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  pointer-events: none;
 }
 
 .timeline-time {
@@ -2248,7 +2299,7 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
 .guest-comment-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   font-size: 13px;
 }
