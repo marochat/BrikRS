@@ -370,6 +370,26 @@ export type ApiToken = {
   revoked_at: string | null
 }
 
+/** OAuth の同意画面に出す内容 */
+export type OAuthAuthorizeInfo = {
+  client_name: string
+  redirect_host: string
+  scopes: ApiTokenScope[]
+  scope: ApiTokenScope
+  users: { id: number; label: string }[]
+}
+export type OAuthClient = {
+  id: number
+  client_id: string
+  name: string
+  redirect_uris: string[]
+  max_scope: ApiTokenScope
+  created_at: string
+  disabled_at: string | null
+  active_tokens: number
+}
+export type OAuthClientReq = { name: string; redirect_uris: string[]; max_scope: ApiTokenScope }
+
 export const api = {
   me: async () => applySession(await request<Session>('GET', '/me')),
   /** 2段階認証が有効なユーザーなら { mfaToken } が返り、loginTotp で続ける */
@@ -405,6 +425,19 @@ export const api = {
     req: { name: string; scope: ApiTokenScope; expires_days: number | null; password: string },
   ) => request<ApiToken & { token: string }>('POST', `/users/${userId}/tokens`, req),
   revokeUserApiToken: (userId: number, id: number) => request<ApiToken>('DELETE', `/users/${userId}/tokens/${id}`),
+
+  // OAuth の同意画面（params は /oauth/authorize のクエリをそのまま）。redirect が返ったら、そこへ移る
+  oauthAuthorize: (query: string) => request<OAuthAuthorizeInfo | { redirect: string }>('GET', `/oauth/authorize?${query}`),
+  oauthApprove: (params: Record<string, string>, req: { grant_scope: ApiTokenScope; user_id: number; password: string }) =>
+    request<{ redirect: string }>('POST', '/oauth/approve', { ...params, ...req }),
+  oauthDeny: (params: Record<string, string>) => request<{ redirect: string }>('POST', '/oauth/deny', params),
+  // 管理画面：OAuth クライアント
+  oauthClients: () => request<OAuthClient[]>('GET', '/admin/oauth-clients'),
+  createOAuthClient: (req: OAuthClientReq) =>
+    request<OAuthClient & { client_secret: string }>('POST', '/admin/oauth-clients', req),
+  updateOAuthClient: (id: number, req: OAuthClientReq & { disabled: boolean }) =>
+    request<OAuthClient>('PUT', `/admin/oauth-clients/${id}`, req),
+  deleteOAuthClient: (id: number) => request('DELETE', `/admin/oauth-clients/${id}`),
 
   site: () => request<SiteSettings>('GET', '/site'),
   updateSite: (s: SiteSettings) => request<SiteSettings>('PUT', '/site', s),

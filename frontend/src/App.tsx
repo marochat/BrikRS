@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { configureImageResize } from './imageResize'
 import { api, DEFAULT_SITE, type PageSummary, type SiteSettings, type Snippet, type User } from './api'
 import { AppContext, type AppState } from './AppContext'
@@ -15,6 +15,9 @@ import AccountPage from './components/AccountPage'
 import SearchDialog from './components/SearchDialog'
 import TrashPage from './components/TrashPage'
 import RecentPage from './components/RecentPage'
+
+// OAuth の同意画面（claude.ai・Gemini のコネクタをつなぐときだけ開く）。閲覧者の JS に入れない
+const OAuthConsent = lazy(() => import('./components/OAuthConsent'))
 
 export default function App() {
   const route = useRoute()
@@ -162,6 +165,13 @@ export default function App() {
       break
     case 'recent':
       main = <RecentPage />
+      break
+    case 'oauthAuthorize':
+      main = (
+        <Suspense fallback={<div className="loading">読み込み中…</div>}>
+          <OAuthConsent />
+        </Suspense>
+      )
       break
     case 'trash':
       main = me ? <TrashPage /> : <Message text="ログインが必要です" />

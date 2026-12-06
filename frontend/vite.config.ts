@@ -31,6 +31,10 @@ export default defineConfig({
       '/api': backend,
       '/uploads': backend,
       '^/(p/\\d+/)?feed\\.atom$': backend,
+      // MCP（HTTP）と OAuth（同意画面 /oauth/authorize は Vite が出す SPA のまま）
+      '/mcp': backend,
+      '/.well-known/oauth-': backend,
+      '/oauth/token': backend,
     },
   },
 })

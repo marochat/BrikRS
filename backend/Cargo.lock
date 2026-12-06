@@ -510,6 +510,7 @@ dependencies = [
  "argon2",
  "axum",
  "axum-extra",
+ "base64 0.22.1",
  "brikrs-core",
  "brikrs-mcp",
  "captcha",

@@ -353,15 +353,16 @@ impl Env {
         self.serve_with(&[]).await
     }
 
-    /// 環境変数を足して（上書きして）起動する
+    /// 環境変数を足して（上書きして）起動する。値の {base} は、このサーバーの URL に置き換える
     async fn serve_with(&self, vars: &[(&str, &str)]) -> Server {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let base = format!("http://127.0.0.1:{port}");
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.replace("{base}", &base))).collect();
         let log = self.work.join(format!("server-{port}.log"));
         let child = self
             .command(&["serve"])
             .env("BIND_ADDR", format!("127.0.0.1:{port}"))
-            .envs(vars.iter().copied())
+            .envs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(&log).unwrap())
             .spawn()
@@ -1172,6 +1173,239 @@ async fn check_mcp(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
     rep.eq("MCP 無効".into(), st, 404);
 }
 
+// ---------- OAuth（claude.ai・Gemini のコネクタ） ----------
+
+fn pkce_pair() -> (String, String) {
+    use base64::Engine;
+    use sha2::Digest;
+    let verifier = format!("v{}", "0123456789abcdef".repeat(3));
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+/// /oauth/token に送る（client_secret_basic）。（状態コード、本文）
+async fn oauth_token(base: &str, client: (&str, &str), form: &[(&str, &str)]) -> (u16, Value) {
+    let res = reqwest::Client::new()
+        .post(format!("{base}/oauth/token"))
+        .basic_auth(client.0, Some(client.1))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish())
+        .send()
+        .await
+        .expect("/oauth/token への送信");
+    let st = res.status().as_u16();
+    (st, serde_json::from_str(&res.text().await.unwrap_or_default()).unwrap_or(Value::Null))
+}
+
+/// 戻り先の URL のクエリの値
+fn query_of(url: &str, key: &str) -> Option<String> {
+    reqwest::Url::parse(url).ok()?.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+}
+
+/// OAuth：PUBLIC_URL と MCP_ENABLED があるときだけ。事前登録のクライアント、PKCE（S256）、同意（パスワード・誰として・権限）、
+/// コードの1回だけ・使い回しでの失効、リフレッシュでの作り直し、失効・クライアントの無効化
+async fn check_oauth(env: &Env, w: &World, rep: &mut Report) {
+    // PUBLIC_URL の無いサーバーでは使えない
+    let (st, _) = w.c(Role::Guest).get("/.well-known/oauth-authorization-server").await;
+    rep.eq("OAuth PUBLIC_URL なしのメタデータ".into(), st, 404);
+
+    let srv = env.serve_with(&[("PUBLIC_URL", "{base}")]).await;
+    let base = srv.base.as_str();
+    let guest = Client::new(base);
+    let (st, meta) = guest.get("/.well-known/oauth-authorization-server").await;
+    rep.eq("OAuth メタデータ".into(), (st, meta["issuer"].as_str(), meta["code_challenge_methods_supported"][0].as_str()), (200, Some(base), Some("S256")));
+    let (st, prm) = guest.get("/.well-known/oauth-protected-resource/mcp").await;
+    rep.eq("OAuth 資源のメタデータ".into(), (st, prm["resource"].as_str().map(str::to_string)), (200, Some(format!("{base}/mcp"))));
+    let (st, _, www) = mcp_raw(base, None, &rpc("tools/list", json!({})), &[]).await;
+    rep.eq(
+        "OAuth /mcp の 401 に resource_metadata".into(),
+        (st, www.contains(&format!("resource_metadata=\"{base}/.well-known/oauth-protected-resource/mcp\""))),
+        (401, true),
+    );
+
+    // クライアントの登録（管理者だけ。戻り先は https か localhost）
+    let admin = Client::login(base, "admin").await;
+    let owner = Client::login(base, "alice").await;
+    let redirect = "http://localhost:9/cb";
+    let (st, _) = admin.req(Method::POST, "/api/admin/oauth-clients", Some(json!({ "name": "t", "redirect_uris": ["http://evil.example/cb"], "max_scope": "post" }))).await;
+    rep.eq("OAuth http の戻り先".into(), st, 400);
+    let (st, _) = owner.req(Method::POST, "/api/admin/oauth-clients", Some(json!({ "name": "t", "redirect_uris": [redirect], "max_scope": "post" }))).await;
+    rep.eq("OAuth 管理者以外がクライアントを作る".into(), st, 403);
+    let (st, c) = admin.req(Method::POST, "/api/admin/oauth-clients", Some(json!({ "name": "test", "redirect_uris": [redirect], "max_scope": "post" }))).await;
+    rep.eq("OAuth クライアントの作成".into(), st, 200);
+    let (cid, secret) = (c["client_id"].as_str().unwrap_or_default().to_string(), c["client_secret"].as_str().unwrap_or_default().to_string());
+    let client = (cid.as_str(), secret.as_str());
+    let client_db_id = c["id"].as_i64().unwrap_or_default();
+
+    let (verifier, challenge) = pkce_pair();
+    let authz = |extra: &str| {
+        format!(
+            "response_type=code&client_id={cid}&redirect_uri={}&code_challenge={challenge}&code_challenge_method=S256&state=st1&scope=write{extra}",
+            urlencode(redirect)
+        )
+    };
+    // 同意画面の情報：権限はクライアントの最大（post）で頭打ち。普通のユーザーは自分としてだけ
+    let (st, info) = owner.get(&format!("/api/oauth/authorize?{}", authz(""))).await;
+    rep.eq(
+        "OAuth 同意画面の情報".into(),
+        (st, info["scope"].as_str(), info["scopes"].as_array().map(Vec::len), info["users"].as_array().map(Vec::len)),
+        (200, Some("post"), Some(2), Some(1)),
+    );
+    let (st, _) = guest.get(&format!("/api/oauth/authorize?{}", authz(""))).await;
+    rep.eq("OAuth ログインしていない同意画面".into(), st, 401);
+    let wrong_redirect = authz("").replace(&urlencode(redirect), &urlencode("http://localhost:9/other"));
+    let (st, v) = owner.get(&format!("/api/oauth/authorize?{wrong_redirect}")).await;
+    rep.eq("OAuth 登録と違う戻り先（転送しない）".into(), (st, v["redirect"].is_null()), (400, true));
+    let (st, _) = owner.get(&format!("/api/oauth/authorize?{}", authz("").replace(&cid, "brc_nope"))).await;
+    rep.eq("OAuth 無いクライアント".into(), st, 400);
+    let no_pkce = authz("").replace("&code_challenge_method=S256", "");
+    let (st, v) = owner.get(&format!("/api/oauth/authorize?{no_pkce}")).await;
+    let back = v["redirect"].as_str().unwrap_or_default();
+    rep.eq(
+        "OAuth PKCE なしは戻り先へ error".into(),
+        (st, query_of(back, "error"), query_of(back, "state")),
+        (200, Some("invalid_request".into()), Some("st1".into())),
+    );
+    let (st, v) = owner.get(&format!("/api/oauth/authorize?{}", authz("&resource=https%3A%2F%2Fother.example%2Fmcp"))).await;
+    rep.eq("OAuth 他の resource".into(), (st, v["redirect"].as_str().and_then(|u| query_of(u, "error"))), (200, Some("invalid_target".into())));
+
+    // 同意
+    let params: Value = reqwest::Url::parse(&format!("http://x/?{}", authz("")))
+        .unwrap()
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), Value::String(v.into_owned())))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let (_, me) = owner.get("/api/me").await;
+    let owner_id = me["user"]["id"].as_i64().unwrap_or_default();
+    let (_, me) = admin.get("/api/me").await;
+    let admin_id = me["user"]["id"].as_i64().unwrap_or_default();
+    let (st, _) = oauth_approve(&owner, &params, "post", owner_id, "wrong-password").await;
+    rep.eq("OAuth パスワード違いの同意".into(), st, 400);
+    let (st, _) = oauth_approve(&owner, &params, "write", owner_id, PASSWORD).await;
+    rep.eq("OAuth クライアントの最大を超える権限".into(), st, 400);
+    let (st, _) = oauth_approve(&owner, &params, "post", admin_id, PASSWORD).await;
+    rep.eq("OAuth 他の人として許可".into(), st, 403);
+    let mut no_csrf = Client::login(base, "alice").await;
+    no_csrf.csrf = None;
+    let (st, _) = oauth_approve(&no_csrf, &params, "post", owner_id, PASSWORD).await;
+    rep.eq("OAuth CSRF トークンなしの同意".into(), st, 403);
+
+    let get_code = |scope: &'static str| {
+        let (owner, params) = (&owner, &params);
+        async move {
+            let (st, v) = oauth_approve(owner, params, scope, owner_id, PASSWORD).await;
+            (st, v["redirect"].as_str().unwrap_or_default().to_string())
+        }
+    };
+    let (st, url) = get_code("post").await;
+    rep.eq(
+        "OAuth 同意して戻り先へ".into(),
+        (st, url.starts_with(redirect), query_of(&url, "state"), query_of(&url, "iss")),
+        (200, true, Some("st1".into()), Some(base.to_string())),
+    );
+    let code = query_of(&url, "code").unwrap_or_default();
+
+    // コードの引き換え：verifier 違いで使用済みになり、正しい verifier でももう使えない
+    let redeem = |code: String, verifier: String| async move {
+        oauth_token(base, client, &[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", redirect), ("code_verifier", &verifier)]).await
+    };
+    let (st, v) = redeem(code.clone(), format!("x{}", &verifier[1..])).await;
+    rep.eq("OAuth verifier 違い".into(), (st, v["error"].as_str()), (400, Some("invalid_grant")));
+    let (st, _) = redeem(code.clone(), verifier.clone()).await;
+    rep.eq("OAuth verifier 違いの後のコード".into(), st, 400);
+    let (st, v) = oauth_token(base, (client.0, "brs_wrong"), &[("grant_type", "authorization_code"), ("code", "x"), ("redirect_uri", redirect), ("code_verifier", &verifier)]).await;
+    rep.eq("OAuth secret 違い".into(), (st, v["error"].as_str()), (401, Some("invalid_client")));
+
+    // 正しく引き換える
+    let (_, url) = get_code("post").await;
+    let code = query_of(&url, "code").unwrap_or_default();
+    let (st, t) = redeem(code.clone(), verifier.clone()).await;
+    rep.eq("OAuth トークンの発行".into(), (st, t["token_type"].as_str(), t["scope"].as_str()), (200, Some("Bearer"), Some("post")));
+    let access = t["access_token"].as_str().unwrap_or_default().to_string();
+    let refresh = t["refresh_token"].as_str().unwrap_or_default().to_string();
+    let (st, me) = Client::token(base, &access).get("/api/v1/me").await;
+    rep.eq("OAuth のトークンで me".into(), (st, me["username"].as_str(), me["token"]["scope"].as_str()), (200, Some("alice"), Some("post")));
+    let (_, v, _) = mcp_raw(base, Some(&access), &rpc("tools/list", json!({})), &[]).await;
+    let names: Vec<&str> = v["result"]["tools"].as_array().into_iter().flatten().filter_map(|t| t["name"].as_str()).collect();
+    rep.eq("OAuth のトークンで /mcp（post）".into(), (names.contains(&"create_page"), names.contains(&"trash_page")), (true, false));
+
+    // リフレッシュ：作り直す。古いアクセス・リフレッシュトークンは使えない
+    let (st, t2) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await;
+    rep.eq("OAuth リフレッシュ".into(), st, 200);
+    let access2 = t2["access_token"].as_str().unwrap_or_default().to_string();
+    let refresh2 = t2["refresh_token"].as_str().unwrap_or_default().to_string();
+    let (st, _) = Client::token(base, &access).get("/api/v1/me").await;
+    rep.eq("OAuth リフレッシュ前のアクセストークン".into(), st, 401);
+    let (st, _) = Client::token(base, &access2).get("/api/v1/me").await;
+    rep.eq("OAuth リフレッシュ後のアクセストークン".into(), st, 200);
+    let (st, _) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await;
+    rep.eq("OAuth 古いリフレッシュトークン".into(), st, 400);
+
+    // 使い回されたコード：1回目で出したトークンを失効させる
+    let (st, _) = redeem(code, verifier.clone()).await;
+    rep.eq("OAuth コードの使い回し".into(), st, 400);
+    let (st, _) = Client::token(base, &access2).get("/api/v1/me").await;
+    rep.eq("OAuth 使い回しの後のトークン".into(), st, 401);
+    let (st, _) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", &refresh2)]).await;
+    rep.eq("OAuth 使い回しの後のリフレッシュ".into(), st, 400);
+
+    // 「アカウント」の一覧に出て、失効させるとリフレッシュもできない
+    let (_, url) = get_code("read").await;
+    let (_, t) = redeem(query_of(&url, "code").unwrap_or_default(), verifier.clone()).await;
+    let refresh = t["refresh_token"].as_str().unwrap_or_default().to_string();
+    rep.eq("OAuth read で許可".into(), t["scope"].as_str(), Some("read"));
+    let (_, list) = owner.get("/api/me/tokens").await;
+    let row = list.as_array().into_iter().flatten().find(|r| r["name"] == "OAuth：test" && r["revoked_at"].is_null() && r["scope"] == "read").cloned();
+    rep.eq("OAuth トークンの一覧".into(), row.is_some(), true);
+    if let Some(row) = row {
+        owner.ok(Method::DELETE, &format!("/api/me/tokens/{}", row["id"]), json!(null)).await;
+    }
+    let (st, _) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await;
+    rep.eq("OAuth 失効させた後のリフレッシュ".into(), st, 400);
+
+    // 管理者は API 専用ユーザーとして許可できる
+    let (_, bot) = admin.req(Method::POST, "/api/users", Some(json!({ "username": "oauthbot", "display_name": "Bot", "api_only": true }))).await;
+    let bot_id = bot["id"].as_i64().unwrap_or_default();
+    let (st, info) = admin.get(&format!("/api/oauth/authorize?{}", authz(""))).await;
+    rep.eq(
+        "OAuth 管理者の同意画面に API 専用ユーザー".into(),
+        (st, info["users"].as_array().is_some_and(|u| u.iter().any(|x| x["id"].as_i64() == Some(bot_id)))),
+        (200, true),
+    );
+    let (st, v) = oauth_approve(&admin, &params, "post", bot_id, PASSWORD).await;
+    let (_, t) = redeem(query_of(v["redirect"].as_str().unwrap_or_default(), "code").unwrap_or_default(), verifier.clone()).await;
+    let bot_access = t["access_token"].as_str().unwrap_or_default().to_string();
+    let (_, me) = Client::token(base, &bot_access).get("/api/v1/me").await;
+    rep.eq("OAuth API 専用ユーザーとして許可".into(), (st, me["username"].as_str()), (200, Some("oauthbot")));
+    let (st, _) = oauth_approve(&admin, &params, "post", owner_id, PASSWORD).await;
+    rep.eq("OAuth 管理者が普通のユーザーとして許可".into(), st, 403);
+
+    // クライアントを無効にすると、トークンはすべて失効し、トークンの発行もできない
+    let (st, _) = admin
+        .req(Method::PUT, &format!("/api/admin/oauth-clients/{client_db_id}"), Some(json!({ "name": "test", "redirect_uris": [redirect], "max_scope": "post", "disabled": true })))
+        .await;
+    rep.eq("OAuth クライアントの無効化".into(), st, 200);
+    let (st, _) = Client::token(base, &bot_access).get("/api/v1/me").await;
+    rep.eq("OAuth 無効にしたクライアントのトークン".into(), st, 401);
+    let (st, _) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", "brr_x")]).await;
+    rep.eq("OAuth 無効にしたクライアントの認証".into(), st, 401);
+    let (st, _) = owner.get(&format!("/api/oauth/authorize?{}", authz(""))).await;
+    rep.eq("OAuth 無効にしたクライアントの同意画面".into(), st, 400);
+}
+
+async fn oauth_approve(c: &Client, params: &Value, scope: &str, user_id: i64, pw: &str) -> (u16, Value) {
+    let mut body = params.clone();
+    body["grant_scope"] = json!(scope);
+    body["user_id"] = json!(user_id);
+    body["password"] = json!(pw);
+    c.req(Method::POST, "/api/oauth/approve", Some(body)).await
+}
+
+fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
 #[tokio::test]
 #[ignore = "MariaDB が要る（cargo test --test access_matrix -- --ignored）"]
 async fn access_matrix() {
@@ -1202,6 +1436,7 @@ async fn access_matrix() {
     check_token_writes(&w, &mut rep).await;
     check_api_only_users(&w, &mut rep).await;
     check_mcp(&env, &w, &fx, &mut rep).await;
+    check_oauth(&env, &w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

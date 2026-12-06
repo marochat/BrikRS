@@ -153,7 +153,14 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
     - `--scope user` は、自分だけ・どのフォルダからでも使える登録（省略すると `local`：登録したフォルダだけ）。下の stdio 版も同じ。**`--scope project` は使わない**（リポジトリの `.mcp.json` にトークンが書かれ、コミットすると漏れる）
     - 中では `/api/v1/` を同じプロセスの中で呼ぶので、見える範囲・回数制限・ログは `/api/v1/` と同じ。セッションを持たず（サーバーのメモリに何も残さない）、JSON で返す（SSE を使わない）
     - Host が `PUBLIC_URL` のホストの要求だけを受け付ける（未設定なら localhost だけ）。`Origin` が付いていれば、`PUBLIC_URL` と `MCP_ALLOWED_ORIGINS`（カンマ区切り）に無いものは 403（ブラウザからの DNS リバインディング対策）。Cookie が付いていれば 400、トークンが無い・使えなければ 401。無効のときは 404
-    - claude.ai・Gemini のコネクタ（OAuth が要る）は、まだ使えない（ROADMAP 4-3）
+    - **claude.ai・Gemini のコネクタ**（OAuth。`PUBLIC_URL` も要る）：BrikRS が OAuth の認可サーバーになる。クライアントは管理画面の「OAuth」で事前に登録する（動的登録は無い）
+      1. 管理画面の「OAuth」でクライアントを追加する。戻り先の URI は claude.ai なら `https://claude.ai/api/mcp/auth_callback`、Gemini はコネクタの詳細設定の「Copy redirect URI」で写したもの（アカウントごとに違う）。許す最大の権限は、自動投稿なら「投稿だけ」
+      2. 出てきた Client ID と Client secret（secret は一度だけ表示）を、コネクタの詳細設定に入れ、URL に `https://wiki.example.org/mcp` を入れる
+      3. つなぐと BrikRS の同意画面が開く。誰として（自分か、管理者なら API 専用ユーザー）・どの権限で許可するかを選び、現在のパスワードを入れる
+      - 発行するトークンは「アカウント」（API 専用ユーザーなら管理画面の「ユーザー」）のトークンの一覧に「OAuth：<クライアント名>」として出て、そこで失効させられる。アクセストークンは1時間、リフレッシュトークンは90日（使うたびに延びる）
+      - 認可コード＋PKCE（S256 だけ）。コードは5分・1回だけで、使い回されたら1回目で出したトークンを失効させる。戻り先の URI は完全一致で比べ、一致しなければ戻り先へは送らない。クライアントを無効にすると、そのクライアントのトークンはすべて失効する。クライアントの権限を狭めると、発行済みのトークンも狭まる
+      - ページの内容は Anthropic・Google のサーバーを通ってやり取りされる。自動投稿には、見せてよい範囲だけが見える API 専用ユーザーを使うのがよい
+      - 手元で試すときは、Claude Code の `claude mcp add --transport http brikrs-dev http://localhost:5173/mcp --client-id <ID> --client-secret --callback-port 33418`（戻り先は `http://localhost:33418/callback`。開発時は `PUBLIC_URL=http://localhost:5173` で、Vite が /mcp・/.well-known・/oauth/token を中継する）
   - **手元の stdio のプログラム**（`brikrs-mcp`）：手元の PC で動く小さなプログラムで、上の API トークンで `/api/v1/` を呼ぶだけ（サーバーの `/mcp` を有効にしなくてよい）
     ```sh
     # 入れる（Rust が要る。版はサーバーと揃える）

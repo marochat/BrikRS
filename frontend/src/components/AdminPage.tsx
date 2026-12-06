@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useApp } from '../AppContext'
 import AccessPanel from './admin/AccessPanel'
 import CommentsPanel from './admin/CommentsPanel'
@@ -7,7 +7,10 @@ import LoginMonitorPanel from './admin/LoginMonitorPanel'
 import SitePanel from './admin/SitePanel'
 import UsersAdmin from './UsersAdmin'
 
-type Tab = 'users' | 'groups' | 'site' | 'comments' | 'access' | 'logins'
+// めったに開かないので、開いたときに読み込む
+const OAuthClientsPanel = lazy(() => import('./admin/OAuthClientsPanel'))
+
+type Tab = 'users' | 'groups' | 'site' | 'comments' | 'access' | 'logins' | 'oauth'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'users', label: 'ユーザー' },
@@ -16,10 +19,11 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'comments', label: 'コメント' },
   { id: 'access', label: 'アクセス解析' },
   { id: 'logins', label: 'ログイン監視' },
+  { id: 'oauth', label: 'OAuth' },
 ]
 const PERIODS = [7, 30, 90] as const
 
-/** 管理者の画面：ユーザー管理、グループ管理、サイトの設定、ゲストコメントの承認、アクセス解析、ログイン監視 */
+/** 管理者の画面：ユーザー管理、グループ管理、サイトの設定、ゲストコメントの承認、アクセス解析、ログイン監視、OAuth クライアント */
 export default function AdminPage() {
   const { pendingComments, refreshPendingComments } = useApp()
   const [tab, setTab] = useState<Tab>(() => (TABS.some((t) => `#${t.id}` === location.hash) ? (location.hash.slice(1) as Tab) : 'users'))
@@ -72,6 +76,11 @@ export default function AdminPage() {
       {tab === 'comments' && <CommentsPanel onChanged={refreshPendingComments} />}
       {tab === 'access' && <AccessPanel days={days} />}
       {tab === 'logins' && <LoginMonitorPanel days={days} />}
+      {tab === 'oauth' && (
+        <Suspense fallback={<div className="loading">読み込み中…</div>}>
+          <OAuthClientsPanel />
+        </Suspense>
+      )}
     </div>
   )
 }

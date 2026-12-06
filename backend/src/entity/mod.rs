@@ -1,5 +1,6 @@
 pub mod access_log;
 pub mod api_token;
+pub mod oauth_client;
 pub mod block_snippet;
 pub mod comment;
 pub mod login_attempt;

@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../AppContext'
+import { safeNext } from '../router'
 
 /**
  * ログインしたら読み込み直す（ログアウトと同じ）。ページの一覧などはゲストとして読んだものなので、
- * そのままでは下書き・公開範囲を限ったページが出ない
+ * そのままでは下書き・公開範囲を限ったページが出ない。?next= があればそこへ（OAuth の同意画面から来たときなど）
  */
-const reloadAfterLogin = () => location.replace('/')
+const reloadAfterLogin = () => location.replace(safeNext(new URLSearchParams(location.search).get('next')) ?? '/')
 
 export default function LoginPage() {
   const { me } = useApp()

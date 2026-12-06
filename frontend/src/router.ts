@@ -10,6 +10,7 @@ export type Route =
   | { name: 'account' }
   | { name: 'trash' }
   | { name: 'recent' }
+  | { name: 'oauthAuthorize' }
   | { name: 'notFound' }
 
 export function parseRoute(path: string): Route {
@@ -21,6 +22,7 @@ export function parseRoute(path: string): Route {
   if (path === '/account') return { name: 'account' }
   if (path === '/trash') return { name: 'trash' }
   if (path === '/recent') return { name: 'recent' }
+  if (path === '/oauth/authorize') return { name: 'oauthAuthorize' }
   return { name: 'notFound' }
 }
 
@@ -48,3 +50,9 @@ export function useRoute(): Route {
 }
 
 export const pagePath = (id: number) => `/p/${id}`
+
+/** ログインの後に戻る先（?next=）。同じサイトの中のパスだけ（//evil.example のような別のサイトへは戻さない） */
+export function safeNext(next: string | null): string | null {
+  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return null
+  return next
+}

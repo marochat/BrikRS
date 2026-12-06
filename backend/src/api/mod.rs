@@ -26,6 +26,7 @@ pub(crate) mod trash;
 pub(crate) mod uploads;
 mod users;
 mod v1;
+mod oauth;
 
 pub use pages::backfill_index;
 pub use users::{create_user, find_user};
@@ -111,6 +112,12 @@ pub fn router() -> Router<AppState> {
         .route("/users/{id}/tokens/{token_id}", axum::routing::delete(tokens::admin_revoke))
         .route("/groups", get(groups::list).post(groups::create))
         .route("/groups/{id}", put(groups::update).delete(groups::delete))
+        // OAuth の同意画面（/oauth/authorize の SPA）と、管理画面のクライアント
+        .route("/oauth/authorize", get(oauth::authorize_info))
+        .route("/oauth/approve", post(oauth::approve))
+        .route("/oauth/deny", post(oauth::deny))
+        .route("/admin/oauth-clients", get(oauth::list_clients).post(oauth::create_client))
+        .route("/admin/oauth-clients/{id}", put(oauth::update_client).delete(oauth::delete_client))
 }
 
 /// API トークンで使う API（v1.rs）。Cookie では使えない。/mcp（mcp.rs）も同じプロセスの中からこれを呼ぶ

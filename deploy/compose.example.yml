@@ -10,7 +10,7 @@ services:
     environment:
       PUBLIC_URL: https://wiki.example.org   # フィード・共有カード（OGP）の絶対 URL
       # OGP_DENY_IPS: 203.0.113.5   # Web ブックマークで接続しない宛先（このサーバー自身）。未設定なら PUBLIC_URL のホスト
-      # MCP_ENABLED: "true"   # HTTP の MCP（/mcp）を有効にする。API トークンでつなぐ（Host は PUBLIC_URL のホストだけ）
+      # MCP_ENABLED: "true"   # HTTP の MCP（/mcp）を有効にする。API トークンか、claude.ai・Gemini のコネクタ（OAuth、管理画面の「OAuth」）でつなぐ（Host は PUBLIC_URL のホストだけ）
       SITE_NAME: BrikRS   # サイト名の初期値（管理画面で変更可）
       COOKIE_SECURE: "true"   # HTTPS で公開するとき
       TRUST_PROXY: "true"     # リバースプロキシの X-Real-IP / X-Forwarded-For を信用する（ログイン失敗の回数制限に使う）

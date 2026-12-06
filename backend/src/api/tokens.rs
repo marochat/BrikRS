@@ -41,7 +41,8 @@ impl From<api_token::Model> for TokenItem {
             scope: t.scope,
             created_at: t.created_at,
             last_used_at: t.last_used_at,
-            expires_at: t.expires_at,
+            // OAuth のトークンは、アクセストークン（1時間）ではなくリフレッシュトークンの期限を見せる（使い続ける限り延びる）
+            expires_at: if t.oauth_client_id.is_some() { t.refresh_expires_at } else { t.expires_at },
             revoked_at: t.revoked_at,
         }
     }
@@ -104,6 +105,8 @@ async fn create_for(st: &AppState, actor: &user::Model, owner: &user::Model, req
     let active = api_token::Entity::find()
         .filter(api_token::Column::UserId.eq(owner.id))
         .filter(api_token::Column::RevokedAt.is_null())
+        // OAuth で発行したものは数えない（クライアントの側で管理される）
+        .filter(api_token::Column::OauthClientId.is_null())
         .all(&st.db)
         .await?
         .into_iter()

@@ -31,6 +31,7 @@ mod migration;
 mod mail;
 mod maintenance;
 mod mcp;
+mod oauth;
 mod ogp;
 mod pagemd;
 mod public;
@@ -317,6 +318,7 @@ async fn serve() -> anyhow::Result<()> {
     maintenance::spawn(db.clone(), upload_dir.clone(), maintenance::Config::from_env());
     ogp::log_deny_config();
     mail::log_config();
+    oauth::log_config();
 
     // ビルド済みフロントエンド（無ければ API のみ。開発時は Vite が画面を出す）
     let site = api::site::SiteSettings::load(&db)
@@ -360,7 +362,9 @@ async fn serve() -> anyhow::Result<()> {
         .route("/p/{id}", get(public::page_html))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         // MCP（HTTP）。本文の上限は rmcp が持つ
-        .merge(mcp::routes(&state));
+        .merge(mcp::routes(&state))
+        // OAuth のメタデータと /oauth/token（/mcp が有効で PUBLIC_URL があるときだけ。無ければ 404）
+        .merge(oauth::routes());
 
     // アイコン：サイトごとの置き場所（BRANDING_DIR）にあればそれを、無ければ同梱のものを返す
     for &(name, mime) in public::BRANDING_FILES {

@@ -54,8 +54,8 @@ fn per_token() -> &'static WindowLimiter {
 }
 
 /// 認証に失敗した回数の制限（IP ごとに API_AUTH_FAIL_LIMIT 回／15分。既定 20）。
-/// 超えたら、正しいトークンでもその IP からはしばらく 429 にする（総当たりを遅くする）
-fn failures() -> &'static WindowLimiter {
+/// 超えたら、正しいトークンでもその IP からはしばらく 429 にする（総当たりを遅くする）。OAuth の /oauth/token の失敗も数える
+pub(crate) fn failures() -> &'static WindowLimiter {
     static L: OnceLock<WindowLimiter> = OnceLock::new();
     L.get_or_init(|| WindowLimiter::new(env_u32("API_AUTH_FAIL_LIMIT", 20), Duration::from_secs(15 * 60)))
 }
