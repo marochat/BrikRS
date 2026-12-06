@@ -4,13 +4,13 @@
 //!
 //! 設定は環境変数：
 //! - BRIKRS_URL：BrikRS の URL（例：https://wiki.example.org。http は localhost だけ）
-//! - BRIKRS_TOKEN：「アカウント」で作った API トークン（brk_…）。読み取りトークンなら書き込みの道具は出ない
+//! - BRIKRS_TOKEN：「アカウント」で作った API トークン（brk_…）。読み取りトークンなら書き込みの道具は出ない（post なら作成・返信だけ）
 //!
 //! 標準出力は MCP のやり取りに使うので、メッセージは標準エラーに出す
 
 use std::sync::Arc;
 
-use brikrs_mcp::{BrikrsServer, Client, api::{self, Api}, instructions};
+use brikrs_mcp::{BrikrsServer, Client, Scope, api::{self, Api}, instructions};
 use rmcp::{ServiceExt, transport::stdio};
 
 #[tokio::main]
@@ -31,16 +31,15 @@ async fn run() -> anyhow::Result<()> {
     let base = api::check_base_url(&url).map_err(anyhow::Error::msg)?;
     let api = Client(Arc::new(Api::new(base, token)?));
 
-    // 起動時にトークンを確かめ、権限（read / write）で出す道具を決める
+    // 起動時にトークンを確かめ、権限（read / post / write）で出す道具を決める
     let me = api.get_json("/me", &[]).await.map_err(anyhow::Error::msg)?;
-    let scope = me["token"]["scope"].as_str().unwrap_or("read");
-    let can_write = scope == "write";
+    let scope = Scope::parse(me["token"]["scope"].as_str().unwrap_or("read"));
     let name = me["display_name"].as_str().filter(|s| !s.is_empty()).or(me["username"].as_str()).unwrap_or("?");
-    eprintln!("brikrs-mcp: {} に {name} としてつなぎました（{scope} トークン）", api.base());
+    eprintln!("brikrs-mcp: {} に {name} としてつなぎました（{} トークン）", api.base(), scope.as_str());
 
-    let instructions = instructions(api.base(), Some(name), Some(can_write));
+    let instructions = instructions(api.base(), Some(name), Some(scope));
 
-    let server = BrikrsServer::new(api, instructions, can_write);
+    let server = BrikrsServer::new(api, instructions, scope);
     let service = server.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())

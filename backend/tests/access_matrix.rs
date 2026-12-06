@@ -630,7 +630,7 @@ async fn check_tokens(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
     let trashed: HashSet<usize> = [fx.idx("tr"), fx.idx("tr_child")].into();
     let users = [Role::Outsider, Role::Insider, Role::Owner, Role::Admin];
     for r in users {
-        for scope in ["read", "write"] {
+        for scope in ["read", "post", "write"] {
             let (_, tok) = make_token(w, r, scope).await;
             let c = Client::token(&w.base, &tok);
             let tag = |what: &str| format!("{r:?} {scope}トークン {what}");
@@ -738,7 +738,12 @@ async fn check_token_writes(w: &World, rep: &mut Report) {
     let users = [Role::Outsider, Role::Insider, Role::Owner, Role::Admin];
     let mut tokens = vec![];
     for r in users {
-        tokens.push((r, Client::token(&w.base, &make_token(w, r, "write").await.1), Client::token(&w.base, &make_token(w, r, "read").await.1)));
+        tokens.push((
+            r,
+            Client::token(&w.base, &make_token(w, r, "write").await.1),
+            Client::token(&w.base, &make_token(w, r, "read").await.1),
+            Client::token(&w.base, &make_token(w, r, "post").await.1),
+        ));
     }
     let admin_ro = Client::token(&w.base, &make_token(w, Role::Admin, "read").await.1);
     let admin_ro = &admin_ro;
@@ -751,7 +756,7 @@ async fn check_token_writes(w: &World, rep: &mut Report) {
             }
             id
         };
-        for (r, c, ro) in &tokens {
+        for (r, c, ro, po) in &tokens {
             let r = *r;
             let v = sees_own(r, vis, owner);
             let tag = |what: &str| format!("{r:?} トークン {what} {vis:?}{}", if locked { " ロック" } else { "" });
@@ -765,6 +770,8 @@ async fn check_token_writes(w: &World, rep: &mut Report) {
             rep.eq(tag("base_version なしの上書き"), st, 400);
             let (st, _) = ro.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き", "base_version": ver }))).await;
             rep.eq(tag("読み取りトークンで上書き"), st, 403);
+            let (st, _) = po.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き", "base_version": ver }))).await;
+            rep.eq(tag("投稿だけのトークンで上書き"), st, 403);
             let (st, _) = c.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き", "base_version": ver + 1 }))).await;
             rep.eq(tag("古くない版で上書き"), st, gate(if locked && !r.manages(owner) { 400 } else { 409 }));
             let (st, _) = c.req(Method::PUT, &format!("/api/v1/pages/{id}"), Some(json!({ "markdown": "上書き", "base_version": ver }))).await;
@@ -779,6 +786,8 @@ async fn check_token_writes(w: &World, rep: &mut Report) {
             let id = make().await;
             let (st, _) = ro.req(Method::DELETE, &format!("/api/v1/pages/{id}"), None).await;
             rep.eq(tag("読み取りトークンでゴミ箱へ"), st, 403);
+            let (st, _) = po.req(Method::DELETE, &format!("/api/v1/pages/{id}"), None).await;
+            rep.eq(tag("投稿だけのトークンでゴミ箱へ"), st, 403);
             let (st, _) = c.req(Method::DELETE, &format!("/api/v1/pages/{id}"), None).await;
             rep.eq(tag("ゴミ箱へ"), st, gate(if locked { 400 } else { 200 }));
 
@@ -786,17 +795,22 @@ async fn check_token_writes(w: &World, rep: &mut Report) {
             let moving = w.fresh(owner, Vis::Public, None).await;
             let (st, _) = ro.req(Method::POST, &format!("/api/v1/pages/{moving}/move"), Some(json!({ "parent_id": target }))).await;
             rep.eq(tag("読み取りトークンで移動"), st, 403);
+            let (st, _) = po.req(Method::POST, &format!("/api/v1/pages/{moving}/move"), Some(json!({ "parent_id": target }))).await;
+            rep.eq(tag("投稿だけのトークンで移動"), st, 403);
             let (st, _) = c.req(Method::POST, &format!("/api/v1/pages/{moving}/move"), Some(json!({ "parent_id": target }))).await;
             rep.eq(tag("ページをこの下へ移す"), st, gate(if restricted && !r.manages(owner) { 400 } else { 200 }));
         }
     }
 
     // 返信：タイムラインの投稿への返信は作れる。投稿でないページへの reply_to は 400
-    let admin = &tokens.iter().find(|(r, _, _)| *r == Role::Admin).unwrap().1;
+    let admin = &tokens.iter().find(|(r, ..)| *r == Role::Admin).unwrap().1;
+    let owner_post = &tokens.iter().find(|(r, ..)| *r == Role::Owner).unwrap().3;
     let tl = w.create(Role::Admin, "tl2", Vis::Public, None, "timeline", World::content("tl2", None)).await;
     let post = w.fresh(Role::Owner, Vis::Public, Some(tl)).await;
     let (st, v) = admin.req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "返信", "reply_to": post }))).await;
     rep.eq("トークンで返信".into(), st, 201);
+    let (st, _) = owner_post.req(Method::POST, "/api/v1/pages", Some(json!({ "markdown": "投稿だけのトークンで返信", "reply_to": post }))).await;
+    rep.eq("投稿だけのトークンで返信".into(), st, 201);
     if let Some(id) = v["id"].as_i64() {
         let (_, d) = admin.get(&format!("/api/v1/pages/{id}")).await;
         rep.eq("返信の親".into(), d["parent_id"].as_i64(), Some(post as i64));
@@ -1064,10 +1078,11 @@ async fn mcp_tool(base: &str, token: &str, name: &str, args: Value) -> (bool, St
 /// トークンなし・失効は 401、Cookie 付き・他の Origin・他の Host は断る。MCP_ENABLED が無ければ 404
 async fn check_mcp(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
     const WRITE_TOOLS: [&str; 4] = ["create_page", "reply", "move_page", "trash_page"];
+    const POST_TOOLS: [&str; 2] = ["create_page", "reply"];
     let trashed: HashSet<usize> = [fx.idx("tr"), fx.idx("tr_child")].into();
     let base = w.base.as_str();
     for r in [Role::Outsider, Role::Insider, Role::Owner, Role::Admin] {
-        for scope in ["read", "write"] {
+        for scope in ["read", "post", "write"] {
             let (_, tok) = make_token(w, r, scope).await;
             let tag = |what: &str| format!("MCP {r:?} {scope}トークン {what}");
             let init = rpc(
@@ -1076,7 +1091,11 @@ async fn check_mcp(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
             );
             let (st, v, _) = mcp_raw(base, Some(&tok), &init, &[]).await;
             let instr = v["result"]["instructions"].as_str().unwrap_or("");
-            let want_word = if scope == "read" { "読み取りだけ" } else { "読み書き" };
+            let want_word = match scope {
+                "read" => "読み取りだけ",
+                "post" => "読み取りと、新規作成・返信",
+                _ => "読み書き",
+            };
             rep.eq(tag("initialize"), (st, instr.contains(want_word)), (200, true));
             let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
             let (st, _, _) = mcp_raw(base, Some(&tok), &note, &[]).await;
@@ -1086,7 +1105,8 @@ async fn check_mcp(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
                 v["result"]["tools"].as_array().into_iter().flatten().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
             rep.eq(tag("tools/list"), (st, names.iter().any(|n| n == "search_pages")), (200, true));
             for wt in WRITE_TOOLS {
-                rep.eq(tag(&format!("道具の表に {wt}")), names.iter().any(|n| n == wt), scope == "write");
+                let want = scope == "write" || (scope == "post" && POST_TOOLS.contains(&wt));
+                rep.eq(tag(&format!("道具の表に {wt}")), names.iter().any(|n| n == wt), want);
             }
             let mut parent = None;
             for (i, f) in fx.0.iter().enumerate() {

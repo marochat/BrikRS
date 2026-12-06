@@ -10,6 +10,8 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use http::{Method, StatusCode};
 use serde_json::Value;
 
+use crate::tools::Scope;
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub trait Backend: Send + Sync + 'static {
@@ -79,21 +81,24 @@ impl Client {
     }
 }
 
-/// 接続時の指示（MCP の instructions）。name・can_write が分からない（サーバーの /mcp で、要求ごとにトークンが違う）ときは None
-pub fn instructions(base: &str, name: Option<&str>, can_write: Option<bool>) -> String {
+/// 接続時の指示（MCP の instructions）。name・scope が分からない（サーバーの /mcp で、新しい版の MCP の initialize の無いやり取り）ときは None
+pub fn instructions(base: &str, name: Option<&str>, scope: Option<Scope>) -> String {
+    let perm = match scope {
+        Some(Scope::Read) => "読み取りだけ",
+        Some(Scope::Post) => "読み取りと、新規作成・返信",
+        Some(Scope::Write) => "読み書き",
+        None => "トークンしだい",
+    };
     let who = match name {
-        Some(n) => format!("{n} の API トークン（{}）でつないでいる。見られる・書き換えられる範囲は {n} と同じ。",
-            match can_write {
-                Some(true) => "読み書き",
-                Some(false) => "読み取りだけ",
-                None => "?",
-            }),
+        Some(n) => format!("{n} の API トークン（{perm}）でつないでいる。見られる・書き換えられる範囲は {n} と同じ。"),
         None => "API トークンでつないでいる。見られる・書き換えられる範囲は、トークンの持ち主と同じ。".into(),
     };
     let site = if base.is_empty() { String::new() } else { format!("（{base}）") };
-    let write = match can_write {
-        Some(false) => "このトークンでは書き込めない。",
-        _ => "書き込みの道具（create_page・reply・move_page・trash_page）は、トークンが書き込みのときだけ出る。\
+    let write = match scope {
+        Some(Scope::Read) => "このトークンでは書き込めない。",
+        Some(Scope::Post) => "このトークンで書き込めるのは、新しいページ・投稿の作成（create_page）と返信（reply）だけ。\
+              書き込みは利用者の頼みか、決められた手順があるときだけ行う。",
+        _ => "書き込みの道具（create_page・reply・move_page・trash_page）は、トークンの権限に応じて出る。\
               書き込みは利用者の頼みがあるときだけ行い、ゴミ箱へ移す前には必ず利用者に確認する。",
     };
     format!(
@@ -116,8 +121,9 @@ mod tests {
 
     #[test]
     fn instructions_mention_scope() {
-        assert!(instructions("https://w.example", Some("alice"), Some(false)).contains("書き込めない"));
-        assert!(instructions("https://w.example", Some("alice"), Some(true)).contains("ゴミ箱へ移す前には必ず"));
+        assert!(instructions("https://w.example", Some("alice"), Some(Scope::Read)).contains("書き込めない"));
+        assert!(instructions("https://w.example", Some("alice"), Some(Scope::Post)).contains("返信（reply）だけ"));
+        assert!(instructions("https://w.example", Some("alice"), Some(Scope::Write)).contains("ゴミ箱へ移す前には必ず"));
         let generic = instructions("", None, None);
         assert!(generic.contains("トークンの持ち主") && generic.contains("ゴミ箱へ移す前には必ず"), "{generic}");
     }

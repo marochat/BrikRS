@@ -253,6 +253,7 @@ pub async fn update(
     Path(id): Path<i32>,
     Json(req): Json<UpdateReq>,
 ) -> AppResult<Json<Value>> {
+    tu.require_write()?;
     let base = req.base_version.ok_or_else(|| {
         AppError::BadRequest("base_version（読んだときの version）を指定してください".into())
     })?;
@@ -295,6 +296,7 @@ pub async fn move_page(
     Path(id): Path<i32>,
     Json(req): Json<MoveReq>,
 ) -> AppResult<Json<Value>> {
+    tu.require_write()?;
     let acc = access_of(&st, &tu).await?;
     pages::move_checked(&st.db, &acc, id, req.parent_id, req.index).await?;
     tracing::info!(user = %tu.user.username, token_id = tu.token.id, page = id, "api: page moved");
@@ -307,6 +309,7 @@ pub async fn trash(
     tu: TokenUser,
     Path(id): Path<i32>,
 ) -> AppResult<Json<Value>> {
+    tu.require_write()?;
     let acc = access_of(&st, &tu).await?;
     let count = pages::trash_checked(&st.db, &acc, id).await?;
     tracing::info!(user = %tu.user.username, token_id = tu.token.id, page = id, count, "api: page trashed");

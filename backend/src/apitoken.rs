@@ -3,8 +3,8 @@
 //! - トークンは `brk_` ＋ 256bit のランダム値。作ったときに一度だけ見せ、DB には SHA-256 だけを保存する
 //! - `Authorization: Bearer <トークン>` で送る。Cookie は見ない（CSRF の心配が無いので、CSRF のヘッダーも求めない）。
 //!   Cookie のセッションとトークンを両方付けた要求は断る（どちらの権限で動いたかを曖昧にしない）
-//! - 権限は「そのユーザーの権限」と「トークンの権限（read / write）」の両方を満たす範囲。
-//!   read のトークンは GET だけ。/api/v1/ には管理画面の API が無いので、管理者のトークンでも管理の操作はできない
+//! - 権限は「そのユーザーの権限」と「トークンの権限（read / post / write）」の両方を満たす範囲。
+//!   read のトークンは GET だけ。post は読み取りと新規作成・返信だけ（上書き・移動・ゴミ箱は 403。無人の自動投稿向け）。/api/v1/ には管理画面の API が無いので、管理者のトークンでも管理の操作はできない
 //! - 回数制限：トークンごと（既定 1分に120回）と、認証の失敗を IP ごと（既定 15分に20回）
 
 use std::{
@@ -31,8 +31,9 @@ use crate::{
 
 pub const PREFIX: &str = "brk_";
 pub const READ: &str = "read";
+pub const POST: &str = "post";
 pub const WRITE: &str = "write";
-pub const SCOPES: &[&str] = &[READ, WRITE];
+pub const SCOPES: &[&str] = &[READ, POST, WRITE];
 
 /// 新しいトークン（`brk_` ＋ 64桁の16進数）
 pub fn new_token() -> String {
@@ -80,10 +81,18 @@ impl FromRequestParts<AppState> for TokenUser {
             Some(PreAuthenticated(tu)) => tu,
             None => authenticate(parts, state).await?,
         };
-        if !matches!(parts.method, Method::GET | Method::HEAD) && tu.token.scope != WRITE {
+        // read は GET だけ。post・write は書き込みもできる（post で使えるのは新規作成だけ。各ハンドラーで require_write）
+        if !matches!(parts.method, Method::GET | Method::HEAD) && !matches!(tu.token.scope.as_str(), POST | WRITE) {
             return Err(AppError::Forbidden);
         }
         Ok(tu)
+    }
+}
+
+impl TokenUser {
+    /// 上書き・移動・ゴミ箱など、write のトークンでしかできない操作の前に呼ぶ
+    pub fn require_write(&self) -> AppResult<()> {
+        if self.token.scope == WRITE { Ok(()) } else { Err(AppError::Forbidden) }
     }
 }
 

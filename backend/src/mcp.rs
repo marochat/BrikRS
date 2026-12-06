@@ -19,7 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::any,
 };
-use brikrs_mcp::{Backend, BoxFuture, BrikrsServer, Client, instructions};
+use brikrs_mcp::{Backend, BoxFuture, BrikrsServer, Client, Scope, instructions};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -143,12 +143,12 @@ impl McpHttp {
             .ok_or_else(|| ErrorData::internal_error("認証されていない要求です", None))
     }
 
-    /// この要求のトークンで動く道具の表（読み取りトークンなら書き込みの道具を外す）
+    /// この要求のトークンで動く道具の表（権限で書き込みの道具を外す）
     fn server_for(&self, ctx: &RequestContext<RoleServer>) -> Result<BrikrsServer, ErrorData> {
         let caller = Self::caller(ctx)?;
-        let can_write = caller.0.token.scope == apitoken::WRITE;
+        let scope = Scope::parse(&caller.0.token.scope);
         let backend = InProcess { v1: self.v1.clone(), base: self.base.clone(), caller };
-        Ok(BrikrsServer::new(Client(Arc::new(backend)), String::new(), can_write))
+        Ok(BrikrsServer::new(Client(Arc::new(backend)), String::new(), scope))
     }
 }
 
@@ -170,7 +170,7 @@ impl ServerHandler for McpHttp {
         let caller = Self::caller(&context)?;
         let u = &caller.0.user;
         let name = if u.display_name.is_empty() { &u.username } else { &u.display_name };
-        info.instructions = Some(instructions(&self.base, Some(name), Some(caller.0.token.scope == apitoken::WRITE)));
+        info.instructions = Some(instructions(&self.base, Some(name), Some(Scope::parse(&caller.0.token.scope))));
         Ok(info)
     }
 

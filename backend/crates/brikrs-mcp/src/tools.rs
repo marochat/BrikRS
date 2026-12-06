@@ -15,8 +15,49 @@ use serde_json::{Value, json};
 
 use crate::backend::Client;
 
-/// 書き込みトークンのときだけ出す道具
+/// 書き込みの道具（読み取りトークンでは出さない）
 pub const WRITE_TOOLS: &[&str] = &["create_page", "reply", "move_page", "trash_page"];
+/// そのうち、post（投稿だけ）のトークンでも出す道具
+pub const POST_TOOLS: &[&str] = &["create_page", "reply"];
+
+/// トークンの権限（サーバーの api_tokens.scope と同じ値）
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scope {
+    /// 読むだけ
+    Read,
+    /// 読むのと、新規作成・返信だけ（無人の自動投稿向け）
+    Post,
+    /// 上書き・移動・ゴミ箱も
+    Write,
+}
+
+impl Scope {
+    /// 知らない値は、いちばん狭い Read として扱う
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "write" => Self::Write,
+            "post" => Self::Post,
+            _ => Self::Read,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Post => "post",
+            Self::Write => "write",
+        }
+    }
+
+    /// この権限で出す道具か
+    pub fn allows(self, tool: &str) -> bool {
+        match self {
+            Self::Write => true,
+            Self::Post => !WRITE_TOOLS.contains(&tool) || POST_TOOLS.contains(&tool),
+            Self::Read => !WRITE_TOOLS.contains(&tool),
+        }
+    }
+}
 
 type ToolResult = Result<String, String>;
 
@@ -216,10 +257,10 @@ fn recent_lines(items: &Value) -> String {
 
 #[tool_router]
 impl BrikrsServer {
-    pub fn new(api: Client, instructions: String, can_write: bool) -> Self {
+    pub fn new(api: Client, instructions: String, scope: Scope) -> Self {
         let mut tool_router = Self::tool_router();
-        if !can_write {
-            for name in WRITE_TOOLS {
+        for name in WRITE_TOOLS {
+            if !scope.allows(name) {
                 tool_router.remove_route(name);
             }
         }
@@ -403,10 +444,10 @@ mod tests {
     }
 
     /// MCP のやり取りを通して、出てくる道具の名前を見る（クライアントは tools/list の結果しか見ない）
-    async fn listed_tools(can_write: bool) -> Vec<String> {
+    async fn listed_tools(scope: Scope) -> Vec<String> {
         use rmcp::ServiceExt;
         let (server_io, client_io) = tokio::io::duplex(64 * 1024);
-        let server = BrikrsServer::new(Client(std::sync::Arc::new(NoBackend)), String::new(), can_write);
+        let server = BrikrsServer::new(Client(std::sync::Arc::new(NoBackend)), String::new(), scope);
         tokio::spawn(async move { server.serve(server_io).await.unwrap().waiting().await });
         let client = ().serve(client_io).await.unwrap();
         let tools = client.list_all_tools().await.unwrap();
@@ -415,15 +456,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_token_hides_write_tools() {
-        let read = listed_tools(false).await;
-        let write = listed_tools(true).await;
+    async fn scope_decides_write_tools() {
+        let read = listed_tools(Scope::Read).await;
+        let post = listed_tools(Scope::Post).await;
+        let write = listed_tools(Scope::Write).await;
         for w in WRITE_TOOLS {
             assert!(!read.iter().any(|n| n == w), "{read:?}");
             assert!(write.iter().any(|n| n == w), "{write:?}");
+            assert_eq!(post.iter().any(|n| n == w), POST_TOOLS.contains(w), "{post:?}");
         }
-        assert!(read.iter().any(|n| n == "search_pages"), "{read:?}");
+        assert!(!post.iter().any(|n| n == "trash_page" || n == "move_page"), "{post:?}");
+        assert!(read.iter().any(|n| n == "search_pages") && post.iter().any(|n| n == "search_pages"), "{read:?}");
         assert_eq!(write.len(), read.len() + WRITE_TOOLS.len());
+        assert_eq!(post.len(), read.len() + POST_TOOLS.len());
+    }
+
+    #[test]
+    fn scope_parse() {
+        for s in [Scope::Read, Scope::Post, Scope::Write] {
+            assert_eq!(Scope::parse(s.as_str()), s);
+        }
+        assert_eq!(Scope::parse("admin"), Scope::Read);
     }
 
     #[test]

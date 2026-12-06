@@ -9,4 +9,4 @@ pub mod tools;
 pub mod api;
 
 pub use backend::{Backend, BoxFuture, Client, error_message, instructions};
-pub use tools::{BrikrsServer, WRITE_TOOLS};
+pub use tools::{BrikrsServer, POST_TOOLS, Scope, WRITE_TOOLS};

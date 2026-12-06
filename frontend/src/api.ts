@@ -352,7 +352,14 @@ function applySession(s: Session): User | null {
 }
 
 /** API トークン（/api/v1/ 用）。トークンそのものは作ったときに一度だけ返る */
-export type ApiTokenScope = 'read' | 'write'
+export type ApiTokenScope = 'read' | 'post' | 'write'
+
+/** トークンの権限の表示名 */
+export const SCOPE_LABELS: Record<ApiTokenScope, string> = {
+  read: '読み取り',
+  post: '投稿だけ',
+  write: '書き込み',
+}
 export type ApiToken = {
   id: number
   name: string

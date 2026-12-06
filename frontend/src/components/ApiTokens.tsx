@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, type ApiToken, type ApiTokenScope, type User } from '../api'
+import { api, SCOPE_LABELS, type ApiToken, type ApiTokenScope, type User } from '../api'
 import { ago } from '../time'
 
 const EXPIRES = [
@@ -106,7 +106,7 @@ export default function ApiTokens({ user }: Props) {
           <p className="muted small m-0">
             手元のスクリプトや AI ツールから、ページの読み出し・投稿をするためのトークンです（<code>/api/v1/</code>
             、使い方は README）。見られる・書き換えられる範囲はあなたと同じで、管理画面の操作はできません。
-            「読み取り」はページを読むだけ、「書き込み」は作成・上書き・移動・ゴミ箱もできます。
+            「読み取り」はページを読むだけ、「投稿だけ」は読み取りと新規作成・返信（自動投稿向け）、「書き込み」は上書き・移動・ゴミ箱もできます。
           </p>
         )}
 
@@ -144,7 +144,7 @@ export default function ApiTokens({ user }: Props) {
                   return (
                     <tr key={t.id} className={s.live ? '' : 'text-body-tertiary'}>
                       <td className="text-break">{t.name}</td>
-                      <td>{t.scope === 'write' ? '書き込み' : '読み取り'}</td>
+                      <td>{SCOPE_LABELS[t.scope] ?? t.scope}</td>
                       <td title={t.last_used_at ?? ''}>{t.last_used_at ? ago(t.last_used_at) : '未使用'}</td>
                       <td>{t.expires_at ? new Date(t.expires_at).toLocaleDateString('ja-JP') : 'なし'}</td>
                       <td>{s.text}</td>
@@ -183,8 +183,9 @@ export default function ApiTokens({ user }: Props) {
               <label className="form-label mb-0">
                 権限
                 <select className="form-select mt-1" value={scope} onChange={(e) => setScope(e.target.value as ApiTokenScope)}>
-                  <option value="read">読み取り</option>
-                  <option value="write">書き込み</option>
+                  <option value="read">{SCOPE_LABELS.read}</option>
+                  <option value="post">{SCOPE_LABELS.post}（作成・返信）</option>
+                  <option value="write">{SCOPE_LABELS.write}</option>
                 </select>
               </label>
               <label className="form-label mb-0">

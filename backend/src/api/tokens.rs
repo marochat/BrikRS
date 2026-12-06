@@ -85,7 +85,7 @@ async fn create_for(st: &AppState, actor: &user::Model, owner: &user::Model, req
         return Err(AppError::BadRequest(format!("名前は1〜{MAX_NAME_CHARS}文字にしてください")));
     }
     if !apitoken::SCOPES.contains(&req.scope.as_str()) {
-        return Err(AppError::BadRequest("権限は read か write です".into()));
+        return Err(AppError::BadRequest("権限は read・post・write のどれかです".into()));
     }
     if req.expires_days.is_some_and(|d| !(1..=MAX_EXPIRES_DAYS).contains(&d)) {
         return Err(AppError::BadRequest(format!("期限は1〜{MAX_EXPIRES_DAYS}日にしてください")));
