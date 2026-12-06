@@ -41,3 +41,26 @@ pub fn avatar_from_rgba(rgba: &[u8], size: u32) -> Result<String, JsError> {
     avatar::parse_data_url(&url).map_err(JsError::new)?;
     Ok(url)
 }
+
+/// Markdown を BlockNote のブロック配列（JSON の文字列）にする。`page post`・API・MCP の取り込みと同じ変換
+/// （編集画面での Markdown の貼り付けに使う）。ブロックの id は `id_prefix` ＋ 連番（貼り付けごとに違う接頭辞を渡す）
+#[wasm_bindgen(js_name = markdownToBlocks)]
+pub fn markdown_to_blocks(md: &str, id_prefix: &str) -> String {
+    let mut n = 0u32;
+    brikrs_core::markdown::to_blocks(md, &mut || {
+        n += 1;
+        format!("{id_prefix}{n}")
+    })
+    .to_string()
+}
+
+/// ブロック配列（JSON の文字列）を Markdown にする。`page get` の本文と同じ変換（「Markdown をコピー」に使う）。
+/// titles はページリンクの表示名で、`[[id, "タイトル"], …]` の JSON（見えるページだけを渡す）
+#[wasm_bindgen(js_name = markdownFromBlocks)]
+pub fn markdown_from_blocks(blocks: &str, titles: &str) -> Result<String, JsError> {
+    let blocks: serde_json::Value =
+        serde_json::from_str(blocks).map_err(|e| JsError::new(&format!("ブロックを読めません：{e}")))?;
+    let titles: Vec<(i32, String)> =
+        serde_json::from_str(titles).map_err(|e| JsError::new(&format!("ページの一覧を読めません：{e}")))?;
+    Ok(brikrs_core::markdown::from_blocks(&blocks, &titles.into_iter().collect()))
+}

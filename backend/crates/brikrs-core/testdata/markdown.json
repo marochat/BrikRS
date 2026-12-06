@@ -1,0 +1,1173 @@
+{
+ "_": "Markdown ⇔ ブロックの変換の例。Rust（brikrs-core の markdown.rs のテスト）とフロント（vitest、src/markdown.test.ts。ビルドした wasm）の両方がこのファイルを読む。to_blocks：`page post`・API・MCP の取り込みと、編集画面での Markdown の貼り付け。ブロックの id は b1, b2, …。from_blocks：`page get` の本文と「Markdown をコピー」。titles はページリンクの表示名（[id, タイトル]）",
+ "to_blocks": [
+  {
+   "name": "見出し・段落・装飾",
+   "md": "# 見出し\n\n本文 **太字** と *斜体* と ~~取り消し~~ と `code` と [リンク](https://example.com)\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "見出し",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {
+      "level": 1
+     },
+     "type": "heading"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "本文 ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "bold": true
+       },
+       "text": "太字",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "italic": true
+       },
+       "text": "斜体",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "strike": true
+       },
+       "text": "取り消し",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "code": true
+       },
+       "text": "code",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "リンク",
+         "type": "text"
+        }
+       ],
+       "href": "https://example.com",
+       "type": "link"
+      }
+     ],
+     "id": "b2",
+     "props": {},
+     "type": "paragraph"
+    }
+   ]
+  },
+  {
+   "name": "段落内の改行は改行のまま",
+   "md": "一行目\n二行目\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "一行目",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": "\n",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": "二行目",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ]
+  },
+  {
+   "name": "リスト（入れ子・チェック・番号）",
+   "md": "- a\n  - b\n- [x] 済み\n- [ ] まだ\n\n1. 一\n2. 二\n",
+   "blocks": [
+    {
+     "children": [
+      {
+       "children": [],
+       "content": [
+        {
+         "styles": {},
+         "text": "b",
+         "type": "text"
+        }
+       ],
+       "id": "b1",
+       "props": {},
+       "type": "bulletListItem"
+      }
+     ],
+     "content": [
+      {
+       "styles": {},
+       "text": "a",
+       "type": "text"
+      }
+     ],
+     "id": "b2",
+     "props": {},
+     "type": "bulletListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "済み",
+       "type": "text"
+      }
+     ],
+     "id": "b3",
+     "props": {
+      "checked": true
+     },
+     "type": "checkListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "まだ",
+       "type": "text"
+      }
+     ],
+     "id": "b4",
+     "props": {
+      "checked": false
+     },
+     "type": "checkListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "一",
+       "type": "text"
+      }
+     ],
+     "id": "b5",
+     "props": {},
+     "type": "numberedListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "二",
+       "type": "text"
+      }
+     ],
+     "id": "b6",
+     "props": {},
+     "type": "numberedListItem"
+    }
+   ]
+  },
+  {
+   "name": "引用・コード・区切り線",
+   "md": "> 引用\n\n```rust\nfn main() {}\n```\n\n---\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "引用",
+       "type": "text"
+      }
+     ],
+     "id": "b2",
+     "props": {},
+     "type": "quote"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "fn main() {}",
+       "type": "text"
+      }
+     ],
+     "id": "b3",
+     "props": {
+      "language": "rust"
+     },
+     "type": "codeBlock"
+    },
+    {
+     "children": [],
+     "id": "b4",
+     "props": {},
+     "type": "divider"
+    }
+   ]
+  },
+  {
+   "name": "画像",
+   "md": "![図](/uploads/a.png)\n",
+   "blocks": [
+    {
+     "children": [],
+     "id": "b1",
+     "props": {
+      "caption": "図",
+      "name": "a.png",
+      "url": "/uploads/a.png"
+     },
+     "type": "image"
+    }
+   ]
+  },
+  {
+   "name": "表",
+   "md": "| A | B |\n|---|---|\n| 1 | **2** |\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": {
+      "columnWidths": [
+       null,
+       null
+      ],
+      "headerRows": 1,
+      "rows": [
+       {
+        "cells": [
+         {
+          "content": [
+           {
+            "styles": {},
+            "text": "A",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         },
+         {
+          "content": [
+           {
+            "styles": {},
+            "text": "B",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "content": [
+           {
+            "styles": {},
+            "text": "1",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         },
+         {
+          "content": [
+           {
+            "styles": {
+             "bold": true
+            },
+            "text": "2",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         }
+        ]
+       }
+      ],
+      "type": "tableContent"
+     },
+     "id": "b1",
+     "props": {},
+     "type": "table"
+    }
+   ]
+  },
+  {
+   "name": "数式（インライン・ブロック）",
+   "md": "面積は $\\pi r^2$ です\n\n$$\nE = mc^2\n$$\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "面積は ",
+       "type": "text"
+      },
+      {
+       "props": {
+        "formula": "\\pi r^2"
+       },
+       "type": "inlineFormula"
+      },
+      {
+       "styles": {},
+       "text": " です",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    },
+    {
+     "children": [],
+     "id": "b2",
+     "props": {
+      "formula": "E = mc^2"
+     },
+     "type": "formula"
+    }
+   ]
+  },
+  {
+   "name": "金額の $ は数式にしない",
+   "md": "$5 と $10\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "$5 と $10",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ]
+  },
+  {
+   "name": "YouTube の URL だけの段落は埋め込み",
+   "md": "https://www.youtube.com/watch?v=dQw4w9WgXcQ\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "videoId": "dQw4w9WgXcQ"
+     },
+     "type": "youtube"
+    }
+   ]
+  },
+  {
+   "name": "リンク1つだけの段落も埋め込み",
+   "md": "[動画](https://youtu.be/dQw4w9WgXcQ)\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "videoId": "dQw4w9WgXcQ"
+     },
+     "type": "youtube"
+    }
+   ]
+  },
+  {
+   "name": "X の投稿の URL だけの段落は ID だけのカード",
+   "md": "https://x.com/elonmusk/status/1585341984679469056\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "tweetId": "1585341984679469056"
+     },
+     "type": "tweet"
+    }
+   ]
+  },
+  {
+   "name": "Google マップの URL だけの段落は地図",
+   "md": "https://www.google.com/maps/embed?pb=!1m3!1d3240.8\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "mapsLl": "",
+      "mapsMid": "",
+      "mapsPb": "!1m3!1d3240.8",
+      "mapsQ": "",
+      "mapsZoom": ""
+     },
+     "type": "googleMap"
+    }
+   ]
+  },
+  {
+   "name": "文中の素の URL はリンク（句読点は入れない）",
+   "md": "詳しくは https://example.com/a?b=1&c=2 を参照。https://ja.wikipedia.org/wiki/A_(B)。\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "詳しくは ",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "https://example.com/a?b=1&c=2",
+         "type": "text"
+        }
+       ],
+       "href": "https://example.com/a?b=1&c=2",
+       "type": "link"
+      },
+      {
+       "styles": {},
+       "text": " を参照。",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "https://ja.wikipedia.org/wiki/A_(B)",
+         "type": "text"
+        }
+       ],
+       "href": "https://ja.wikipedia.org/wiki/A_(B)",
+       "type": "link"
+      },
+      {
+       "styles": {},
+       "text": "。",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ]
+  },
+  {
+   "name": "文中の YouTube の URL は埋め込みにしない",
+   "md": "見て https://www.youtube.com/watch?v=dQw4w9WgXcQ\n",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "見て ",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+         "type": "text"
+        }
+       ],
+       "href": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+       "type": "link"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ]
+  },
+  {
+   "name": "空白だけなら空",
+   "md": "  \n\n",
+   "blocks": []
+  }
+ ],
+ "from_blocks": [
+  {
+   "name": "ページリンクは見えるページのタイトル",
+   "blocks": [
+    {
+     "id": "x",
+     "type": "paragraph",
+     "props": {},
+     "content": [
+      {
+       "type": "text",
+       "text": "関連：",
+       "styles": {}
+      },
+      {
+       "type": "pageLink",
+       "props": {
+        "pageId": "3"
+       }
+      }
+     ],
+     "children": []
+    }
+   ],
+   "titles": [
+    [
+     3,
+     "使い方"
+    ]
+   ],
+   "md": "関連：[使い方](/p/3)\n"
+  },
+  {
+   "name": "見えないページへのリンクは削除されたページと同じ表示",
+   "blocks": [
+    {
+     "id": "x",
+     "type": "paragraph",
+     "props": {},
+     "content": [
+      {
+       "type": "pageLink",
+       "props": {
+        "pageId": "9"
+       }
+      }
+     ],
+     "children": []
+    }
+   ],
+   "titles": [
+    [
+     3,
+     "使い方"
+    ]
+   ],
+   "md": "[（削除されたページ）](/p/9)\n"
+  },
+  {
+   "name": "往復：見出し・段落・装飾",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "見出し",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {
+      "level": 1
+     },
+     "type": "heading"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "本文 ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "bold": true
+       },
+       "text": "太字",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "italic": true
+       },
+       "text": "斜体",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "strike": true
+       },
+       "text": "取り消し",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "styles": {
+        "code": true
+       },
+       "text": "code",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": " と ",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "リンク",
+         "type": "text"
+        }
+       ],
+       "href": "https://example.com",
+       "type": "link"
+      }
+     ],
+     "id": "b2",
+     "props": {},
+     "type": "paragraph"
+    }
+   ],
+   "titles": [],
+   "md": "# 見出し\n\n本文 **太字** と *斜体* と ~~取り消し~~ と `code` と [リンク](https://example.com)\n"
+  },
+  {
+   "name": "往復：段落内の改行は改行のまま",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "一行目",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": "\n",
+       "type": "text"
+      },
+      {
+       "styles": {},
+       "text": "二行目",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ],
+   "titles": [],
+   "md": "一行目\n二行目\n"
+  },
+  {
+   "name": "往復：リスト（入れ子・チェック・番号）",
+   "blocks": [
+    {
+     "children": [
+      {
+       "children": [],
+       "content": [
+        {
+         "styles": {},
+         "text": "b",
+         "type": "text"
+        }
+       ],
+       "id": "b1",
+       "props": {},
+       "type": "bulletListItem"
+      }
+     ],
+     "content": [
+      {
+       "styles": {},
+       "text": "a",
+       "type": "text"
+      }
+     ],
+     "id": "b2",
+     "props": {},
+     "type": "bulletListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "済み",
+       "type": "text"
+      }
+     ],
+     "id": "b3",
+     "props": {
+      "checked": true
+     },
+     "type": "checkListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "まだ",
+       "type": "text"
+      }
+     ],
+     "id": "b4",
+     "props": {
+      "checked": false
+     },
+     "type": "checkListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "一",
+       "type": "text"
+      }
+     ],
+     "id": "b5",
+     "props": {},
+     "type": "numberedListItem"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "二",
+       "type": "text"
+      }
+     ],
+     "id": "b6",
+     "props": {},
+     "type": "numberedListItem"
+    }
+   ],
+   "titles": [],
+   "md": "- a\n  - b\n- [x] 済み\n- [ ] まだ\n\n1. 一\n2. 二\n"
+  },
+  {
+   "name": "往復：引用・コード・区切り線",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "引用",
+       "type": "text"
+      }
+     ],
+     "id": "b2",
+     "props": {},
+     "type": "quote"
+    },
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "fn main() {}",
+       "type": "text"
+      }
+     ],
+     "id": "b3",
+     "props": {
+      "language": "rust"
+     },
+     "type": "codeBlock"
+    },
+    {
+     "children": [],
+     "id": "b4",
+     "props": {},
+     "type": "divider"
+    }
+   ],
+   "titles": [],
+   "md": "> 引用\n\n```rust\nfn main() {}\n```\n\n---\n"
+  },
+  {
+   "name": "往復：画像",
+   "blocks": [
+    {
+     "children": [],
+     "id": "b1",
+     "props": {
+      "caption": "図",
+      "name": "a.png",
+      "url": "/uploads/a.png"
+     },
+     "type": "image"
+    }
+   ],
+   "titles": [],
+   "md": "![図](/uploads/a.png)\n"
+  },
+  {
+   "name": "往復：表",
+   "blocks": [
+    {
+     "children": [],
+     "content": {
+      "columnWidths": [
+       null,
+       null
+      ],
+      "headerRows": 1,
+      "rows": [
+       {
+        "cells": [
+         {
+          "content": [
+           {
+            "styles": {},
+            "text": "A",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         },
+         {
+          "content": [
+           {
+            "styles": {},
+            "text": "B",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         }
+        ]
+       },
+       {
+        "cells": [
+         {
+          "content": [
+           {
+            "styles": {},
+            "text": "1",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         },
+         {
+          "content": [
+           {
+            "styles": {
+             "bold": true
+            },
+            "text": "2",
+            "type": "text"
+           }
+          ],
+          "props": {},
+          "type": "tableCell"
+         }
+        ]
+       }
+      ],
+      "type": "tableContent"
+     },
+     "id": "b1",
+     "props": {},
+     "type": "table"
+    }
+   ],
+   "titles": [],
+   "md": "| A | B |\n| --- | --- |\n| 1 | **2** |\n"
+  },
+  {
+   "name": "往復：数式（インライン・ブロック）",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "面積は ",
+       "type": "text"
+      },
+      {
+       "props": {
+        "formula": "\\pi r^2"
+       },
+       "type": "inlineFormula"
+      },
+      {
+       "styles": {},
+       "text": " です",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    },
+    {
+     "children": [],
+     "id": "b2",
+     "props": {
+      "formula": "E = mc^2"
+     },
+     "type": "formula"
+    }
+   ],
+   "titles": [],
+   "md": "面積は $\\pi r^2$ です\n\n$$\nE = mc^2\n$$\n"
+  },
+  {
+   "name": "往復：金額の $ は数式にしない",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "$5 と $10",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ],
+   "titles": [],
+   "md": "$5 と $10\n"
+  },
+  {
+   "name": "往復：YouTube の URL だけの段落は埋め込み",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "videoId": "dQw4w9WgXcQ"
+     },
+     "type": "youtube"
+    }
+   ],
+   "titles": [],
+   "md": "[YouTube](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n"
+  },
+  {
+   "name": "往復：リンク1つだけの段落も埋め込み",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "videoId": "dQw4w9WgXcQ"
+     },
+     "type": "youtube"
+    }
+   ],
+   "titles": [],
+   "md": "[YouTube](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n"
+  },
+  {
+   "name": "往復：X の投稿の URL だけの段落は ID だけのカード",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "tweetId": "1585341984679469056"
+     },
+     "type": "tweet"
+    }
+   ],
+   "titles": [],
+   "md": "[X の投稿](https://x.com/i/status/1585341984679469056)\n"
+  },
+  {
+   "name": "往復：Google マップの URL だけの段落は地図",
+   "blocks": [
+    {
+     "children": [],
+     "content": [],
+     "id": "b1",
+     "props": {
+      "mapsLl": "",
+      "mapsMid": "",
+      "mapsPb": "!1m3!1d3240.8",
+      "mapsQ": "",
+      "mapsZoom": ""
+     },
+     "type": "googleMap"
+    }
+   ],
+   "titles": [],
+   "md": "[Google マップ](https://www.google.com/maps/embed?pb=!1m3!1d3240.8)\n"
+  },
+  {
+   "name": "往復：文中の素の URL はリンク（句読点は入れない）",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "詳しくは ",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "https://example.com/a?b=1&c=2",
+         "type": "text"
+        }
+       ],
+       "href": "https://example.com/a?b=1&c=2",
+       "type": "link"
+      },
+      {
+       "styles": {},
+       "text": " を参照。",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "https://ja.wikipedia.org/wiki/A_(B)",
+         "type": "text"
+        }
+       ],
+       "href": "https://ja.wikipedia.org/wiki/A_(B)",
+       "type": "link"
+      },
+      {
+       "styles": {},
+       "text": "。",
+       "type": "text"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ],
+   "titles": [],
+   "md": "詳しくは [https://example.com/a?b=1&c=2](https://example.com/a?b=1&c=2) を参照。[https://ja.wikipedia.org/wiki/A_(B)](https://ja.wikipedia.org/wiki/A_(B))。\n"
+  },
+  {
+   "name": "往復：文中の YouTube の URL は埋め込みにしない",
+   "blocks": [
+    {
+     "children": [],
+     "content": [
+      {
+       "styles": {},
+       "text": "見て ",
+       "type": "text"
+      },
+      {
+       "content": [
+        {
+         "styles": {},
+         "text": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+         "type": "text"
+        }
+       ],
+       "href": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+       "type": "link"
+      }
+     ],
+     "id": "b1",
+     "props": {},
+     "type": "paragraph"
+    }
+   ],
+   "titles": [],
+   "md": "見て [https://www.youtube.com/watch?v=dQw4w9WgXcQ](https://www.youtube.com/watch?v=dQw4w9WgXcQ)\n"
+  }
+ ]
+}

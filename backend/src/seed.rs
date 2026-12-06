@@ -339,7 +339,7 @@ fn welcome(c: &Ctx) -> Vec<Value> {
         ),
         check(
             false,
-            "「アカウント」でカラーテーマと 2段階認証を設定する",
+            "「アカウント」でアイコン・表示名・カラーテーマ・2段階認証を設定する",
             c,
         ),
         check(
@@ -353,7 +353,7 @@ fn welcome(c: &Ctx) -> Vec<Value> {
                 &["分類", "主な機能"],
                 &[
                     "書く",
-                    "ブロック編集・自動保存、ページリンク、画像、Markdown の貼り付け、数式（KaTeX）",
+                    "ブロック編集・自動保存、ページリンク、画像、数式（KaTeX）、Markdown の貼り付けとコピー",
                 ],
                 &[
                     "埋め込み",
@@ -365,16 +365,20 @@ fn welcome(c: &Ctx) -> Vec<Value> {
                 ],
                 &[
                     "発信する",
-                    "タイムライン（ミニブログ）、返信、月別アーカイブ、ゲストコメント（承認制）、リアクション、Atom フィード、共有カード",
+                    "タイムライン（ミニブログ）、返信、予約投稿、月別アーカイブ、ゲストコメント（承認制）、リアクション、Atom フィード、共有カード、sitemap.xml",
                 ],
                 &["探す", "検索、ハッシュタグ、最近の更新、バックリンク、目次"],
+                &[
+                    "つなぐ",
+                    "API トークン（`/api/v1/`）、MCP（Claude Code・claude.ai・Gemini などの AI ツールから読み書き）、サーバーの CLI",
+                ],
                 &[
                     "守る",
                     "公開範囲（登録ユーザー・グループ）、下書き、編集履歴、ゴミ箱、同時編集の検知、2段階認証",
                 ],
                 &[
                     "管理する",
-                    "ユーザー、サイトの設定、コメントの承認（メール通知）、アクセス解析、ログイン監視",
+                    "ユーザー（API 専用ユーザーも）、グループ、サイトの設定、コメントの承認（メール通知）、アクセス解析、ログイン監視、OAuth クライアント",
                 ],
             ],
             c,
@@ -439,7 +443,11 @@ fn guide(c: &Ctx) -> Vec<Value> {
             c,
         ),
         ul(
-            "Markdown を貼り付けると書式になります（VS Code からのコピーにも対応）",
+            "Markdown を貼り付けると書式になります（VS Code や AI のチャットからのコピーにも対応）。数式（`$…$`・`$$…$$`）は数式に、YouTube・X の投稿・Google マップの URL だけの行は埋め込みに、文中の URL はリンクになります（CLI・API・MCP で投稿したときと同じ変換）",
+            c,
+        ),
+        ul(
+            "「…」メニューの「Markdown をコピー」で、本文を Markdown としてクリップボードへ（先頭にタイトルの見出し）",
             c,
         ),
         ul(
@@ -544,6 +552,10 @@ fn guide(c: &Ctx) -> Vec<Value> {
             c,
         ),
         ul(
+            "**予約投稿**：投稿欄の「⏰ 予約」で日時を選ぶと、その日時に公開します（1年先まで）。予約中は下書きと同じく、作った人と管理者にだけ見えます",
+            c,
+        ),
+        ul(
             "投稿の「💬 返信する」で返信。返信にも返信できます。「▸ 返信 N件」で畳めます",
             c,
         ),
@@ -574,11 +586,36 @@ fn guide(c: &Ctx) -> Vec<Value> {
         ),
         h(2, "アカウント", c),
         ul(
+            "**アイコン**：画像を選び、円に入る範囲を決めて保存。タイムラインの投稿・返信、編集履歴などで名前の横に出ます（縮小と変換はブラウザの中で行います）",
+            c,
+        ),
+        ul(
+            "**表示名**：投稿者として出る名前。ログインに使うユーザー名は変わりません",
+            c,
+        ),
+        ul(
             "「アカウント」の「表示」でカラーテーマ（OS の設定に従う / ライト / ダーク）",
             c,
         ),
         ul(
             "2段階認証（認証アプリ）。リカバリーコードは安全な場所に保存してください",
+            c,
+        ),
+        h(2, "AI ツール・スクリプトからつなぐ", c),
+        ul(
+            "**API トークン**：「アカウント」で作ります（作るときに現在のパスワードが要ります）。権限は「読み取り」「投稿だけ」（新規作成と返信）「書き込み」（上書き・移動・ゴミ箱も）。見られる・書き換えられるページは、トークンを作った人と同じです",
+            c,
+        ),
+        ul(
+            "トークンで `/api/v1/` を呼ぶと、ページの一覧・取得・作成・上書き・検索ができます（本文は Markdown）",
+            c,
+        ),
+        ul(
+            "**MCP**：Claude Code などからは、サーバーの `/mcp` に URL とトークンでつなぎます。claude.ai・Gemini のコネクタからは OAuth でつなぎ、BrikRS の同意画面で許可します（管理者が管理画面の「OAuth」でクライアントを登録しておきます）",
+            c,
+        ),
+        ul(
+            "無人の自動投稿には、管理画面の「ユーザー」で作る **API 専用ユーザー**（パスワードを持たず、トークンだけで使う）が向いています",
             c,
         ),
         h(2, "キーボード", c),
@@ -688,6 +725,10 @@ fn spec(c: &Ctx) -> Vec<Value> {
                 ],
                 &["コンテナ", "distroless（シェルなし・非 root）"],
                 &["数式", "KaTeX（数式を含むページを開いたときだけ読み込む）"],
+                &[
+                    "wasm",
+                    "サーバーと同じ Rust の処理（URL の判定・Markdown の変換・アイコンの JPEG 化）を、編集画面だけで使う（閲覧者には配らない）",
+                ],
             ],
             c,
         ),
@@ -718,6 +759,14 @@ fn spec(c: &Ctx) -> Vec<Value> {
         ),
         ul(
             "編集履歴は保存後の状態を版として残す（同じ人の15分以内の編集は1つにまとめる）",
+            c,
+        ),
+        ul(
+            "予約投稿は、公開する日時を持った下書き。1分ごとの確認で、時刻を過ぎたものの下書きを外す",
+            c,
+        ),
+        ul(
+            "ユーザーのアイコンは、128px の JPEG を data URL として DB に持つ（画像のファイルは作らない）",
             c,
         ),
         h(2, "公開範囲", c),
@@ -751,6 +800,14 @@ fn spec(c: &Ctx) -> Vec<Value> {
             c,
         ),
         ul("画像は中身のバイト列で形式を判定し、SVG は受け付けない", c),
+        ul(
+            "API トークンは `brk_` ＋ 256bit のランダム値で、DB には SHA-256 だけを持つ。トークンの要求は Cookie を受け付けない（CSRF の対象外にするため）",
+            c,
+        ),
+        ul(
+            "claude.ai・Gemini 向けの OAuth は、事前に登録したクライアントだけ。PKCE（S256）必須で、許可するときに現在のパスワードが要る",
+            c,
+        ),
         ul(
             "Web ブックマークの取得は http / https の 80・443 番だけ。内部のアドレスとこのサーバー自身には接続しない",
             c,
@@ -789,6 +846,12 @@ fn spec(c: &Ctx) -> Vec<Value> {
                     "名前30文字・本文1000文字まで、承認待ちは全体で200件まで",
                 ],
                 &["Gist", "合計 256KB・20ファイルまで"],
+                &["アイコン", "128×128 の JPEG、32KB まで"],
+                &["予約投稿", "1年先まで（タイムラインの直下の投稿だけ）"],
+                &[
+                    "API トークン",
+                    "1人20個まで。1分120回まで（`API_RATE_LIMIT`）",
+                ],
             ],
             c,
         ),
@@ -807,6 +870,12 @@ fn spec(c: &Ctx) -> Vec<Value> {
                     "最近の更新の Atom フィード（タイムラインの投稿は除く）",
                 ],
                 &["`/p/ページ番号/feed.atom`", "タイムラインの Atom フィード"],
+                &[
+                    "`/sitemap.xml`・`/robots.txt`",
+                    "検索エンジン向け（ログインしていない人に見えるページだけ）",
+                ],
+                &["`/api/v1/`", "API トークンで使う API"],
+                &["`/mcp`", "MCP（`MCP_ENABLED=true` のとき）"],
             ],
             c,
         ),
@@ -848,11 +917,15 @@ fn admin(c: &Ctx) -> Vec<Value> {
                 &["タブ", "内容"],
                 &[
                     "ユーザー",
-                    "編集者の追加・削除、パスワードの再設定、2段階認証の解除",
+                    "編集者の追加・削除、表示名・パスワードの再設定、2段階認証の解除、API 専用ユーザーとそのトークン・アイコン",
+                ],
+                &[
+                    "グループ",
+                    "グループの作成とメンバー（公開範囲の「グループ」で使う）",
                 ],
                 &[
                     "サイト",
-                    "サイトのタイトル、ロゴの下の一文、ゲストコメント・CAPTCHA・リアクションのスイッチ",
+                    "サイトのタイトル、ロゴの下の一文、ゲストコメント・CAPTCHA・リアクションのスイッチ、sitemap.xml に投稿を入れるか",
                 ],
                 &[
                     "コメント",
@@ -866,13 +939,17 @@ fn admin(c: &Ctx) -> Vec<Value> {
                     "ログイン監視",
                     "ログイン失敗の推移、IP ごとの失敗と「要注意」の印",
                 ],
+                &[
+                    "OAuth",
+                    "claude.ai・Gemini のコネクタ用のクライアントの登録・無効化（`MCP_ENABLED` と `PUBLIC_URL` があるとき）",
+                ],
             ],
             c,
         ),
         h(2, "コマンド", c),
         code(
             "bash",
-            "# 管理者を作る（パスワードを聞かれる）\ndocker compose exec -it brikrs_app /app/brikrs create-user admin --admin --name 管理者\n\n# 2段階認証を解除する（認証アプリを失くしたとき）\ndocker compose exec brikrs_app /app/brikrs reset-totp admin\n\n# 掃除（ゴミ箱・古い履歴・未使用の画像）を今すぐ実行\ndocker compose exec brikrs_app /app/brikrs maintenance\n\n# サンプルページを追加する\ndocker compose exec brikrs_app /app/brikrs seed\n\n# 承認待ちの通知メールを試しに送る\ndocker compose exec brikrs_app /app/brikrs mail-test\n\n# ページの一覧・読み出し・投稿（自動投稿用。標準入力は Markdown）\ndocker compose exec brikrs_app /app/brikrs page list\ndocker compose exec brikrs_app /app/brikrs page get 1\necho '本文' | docker compose exec -T brikrs_app /app/brikrs page post --user admin --parent <タイムラインのページ番号>",
+            "# 管理者を作る（パスワードを聞かれる）\ndocker compose exec -it brikrs_app /app/brikrs create-user admin --admin --name 管理者\n\n# API 専用ユーザーを作る（パスワードなし。トークンは管理画面で作る）\ndocker compose exec brikrs_app /app/brikrs create-user claude --api-only\n\n# 2段階認証を解除する（認証アプリを失くしたとき）\ndocker compose exec brikrs_app /app/brikrs reset-totp admin\n\n# 掃除（ゴミ箱・古い履歴・未使用の画像）を今すぐ実行\ndocker compose exec brikrs_app /app/brikrs maintenance\n\n# サンプルページを追加する\ndocker compose exec brikrs_app /app/brikrs seed\n\n# 承認待ちの通知メールを試しに送る\ndocker compose exec brikrs_app /app/brikrs mail-test\n\n# ページの一覧・読み出し・投稿（自動投稿用。標準入力は Markdown）\ndocker compose exec brikrs_app /app/brikrs page list\ndocker compose exec brikrs_app /app/brikrs page get 1\ndocker compose exec brikrs_app /app/brikrs page thread <投稿のページ番号>\necho '本文' | docker compose exec -T brikrs_app /app/brikrs page post --user admin --parent <タイムラインのページ番号>\necho '本文' | docker compose exec -T brikrs_app /app/brikrs page post --user admin --parent <タイムラインのページ番号> --publish-at 2026-12-24T09:00:00+09:00",
         ),
         h(2, "主な設定（環境変数）", c),
         table(
@@ -916,6 +993,18 @@ fn admin(c: &Ctx) -> Vec<Value> {
                 &[
                     "`OGP_DENY_IPS`",
                     "Web ブックマークで接続しない宛先（未設定なら `PUBLIC_URL` のホスト）",
+                ],
+                &[
+                    "`MCP_ENABLED`",
+                    "サーバーの `/mcp` と、claude.ai・Gemini 向けの OAuth を有効にする（既定 false）",
+                ],
+                &[
+                    "`API_RATE_LIMIT`・`API_AUTH_FAIL_LIMIT`",
+                    "API トークンの回数制限（既定 1分120回）と、認証の失敗の制限（既定 IP ごとに15分20回）",
+                ],
+                &[
+                    "`BRANDING_DIR`",
+                    "アイコン一式・robots.txt を差し替えるときの置き場所（コンテナでは `/data/branding`）",
                 ],
                 &[
                     "`SEED_SAMPLES`",
@@ -972,6 +1061,7 @@ fn post4(c: &Ctx) -> Vec<Value> {
         p("Markdown を貼り付けると書式になります。たとえば：", c),
         ul("`- ` で始まる行は箇条書き", c),
         ul("`**太字**` は **太字**", c),
+        ul("`$E = mc^2$` は数式、YouTube の URL だけの行は動画の埋め込み", c),
         p(
             "投稿もふつうのページなので、検索・履歴・ゴミ箱がそのまま使えます。 #BrikRS",
             c,

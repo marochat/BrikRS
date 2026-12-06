@@ -3,6 +3,24 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.25.0 - 2026-12-06
+
+### 追加
+- 「Markdown をコピー」：ページの「…」メニューから、本文を Markdown でクリップボードへ（先頭にタイトルの見出し）。`brikrs page get` の本文と同じ変換を、サーバーを通さずブラウザ（wasm）で行う。ページリンクの名前は、見えるページのタイトルから作る
+- Markdown の貼り付けを、`brikrs page post`・API・MCP の取り込みと同じ変換（wasm）にした。貼った結果と投稿した結果が同じになる
+  - 数式（`$…$`・`$$…$$`）が数式になる。YouTube・X の投稿・Google マップの URL だけの行は埋め込みになる（文の途中に貼ったときは今までどおりリンク）。段落の中の改行はそのまま改行になる
+  - プレーンテキストだけのコピー、VS Code からの Markdown、`text/markdown`、HTML 付きで中身が明らかに Markdown のもの（2行以上の Markdown らしい行、http(s) へのリンク・太字・インラインコード）が対象。BlockNote どうしのコピーとファイルは今までどおり
+- Markdown の取り込みで、文中の素の http(s) の URL をリンクにするようにした（`page post`・API・MCP も同じ。URL は ASCII の文字が続く所まで、末尾の句読点・閉じていない `)` は入れない）
+- README に「スクリーンショット」の節を追加（`docs/images/`）
+- サンプルページを 0.17〜0.25 の機能に合わせて更新した（API トークン・MCP・claude.ai・Gemini からのつなぎ方、予約投稿、アイコン・表示名、Markdown の貼り付けとコピー、sitemap.xml、管理画面のグループ・OAuth のタブ、新しいコマンドと環境変数）。入っているサンプルは `brikrs seed --update --user <username>` で上書きできる
+
+### 内部の変更
+- wasm に `markdownToBlocks`・`markdownFromBlocks` を追加（wasm は約 346KB → 585KB、ほとんどが pulldown-cmark。今までどおり編集画面を開いたときだけ読み込む）。閲覧者が読む JS は約1KB 増えた（メニューの処理の分。wasm を読む処理は入っていない）
+- 貼り付けを Markdown として読むかの判定を `frontend/src/pasteMarkdown.ts` に分けた。BlockNote 自身の「HTML より Markdown を優先する」判定は使わない
+- Markdown の変換の例を `backend/crates/brikrs-core/testdata/markdown.json` にまとめ、Rust（`cargo test`）とフロント（vitest、ビルドした wasm）の両方で確かめる
+- ROADMAP：5-1・5-2 を実施。5-3（画像の前処理を wasm にする）はやめた（向きの反映と Exif を消すのは今の canvas で済んでおり、`image` クレートでも非可逆の WebP は書き出せないため）
+- DB の変更は無い
+
 ## 0.24.0 - 2026-12-06
 
 ### 追加

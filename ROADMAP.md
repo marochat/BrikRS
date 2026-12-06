@@ -303,17 +303,22 @@
 - **目的**：今、編集画面での Markdown の貼り付けは BlockNote 組み込みの変換（`Editor.tsx` の `shouldPasteAsMarkdown` で判定してから BlockNote に渡す）で、`page post` の取り込みは `markdown.rs` と、実装が別になっている。数式（`$…$`・`$$…$$`）や、埋め込みの URL だけの段落の扱いも違う。同じ実装にして、貼り付けた結果と CLI・API・MCP で入れた結果を一致させる
 - **変更範囲**：貼り付けの処理で、Markdown と判定したあと、wasm の `markdown_to_blocks` を呼ぶ。先に、今の貼り付けの挙動（VS Code からのコピー、HTML 付きのコピーなど）をテスト用データにしておき、置き換えで変わる所を確かめる
 - **完了条件**：テスト用データが通る。数式と埋め込みの URL の段落も、`page post` と同じ結果になる
+- **実施**（2026-12-06）：
+  - wasm に `markdownToBlocks`（id は貼り付けごとの接頭辞＋連番）。貼り付けを Markdown として読むかの判定は `frontend/src/pasteMarkdown.ts` に分けた：VS Code の markdown、`text/markdown`、HTML 付きで明らかに Markdown のもの（2行以上の Markdown らしい行、http(s) へのリンク・太字・インラインコード）、プレーンテキストだけのもの。BlockNote どうしのコピーとファイルは既定の処理。BlockNote 自身の「HTML より Markdown を優先する」判定（`prioritizeMarkdownOverHTML`）は切った
+  - ブロックにしたあとは `blocksToFullHTML` → `pasteHTML(…, true)` で置く（BlockNote の `pasteMarkdown` も最後は同じ経路なので、置き方は変わらない）。埋め込みになる1行（YouTube の URL だけなど）を文の途中に貼ったときは、既定の処理（リンクの文字）に任せる。wasm がまだ読み込めていなければ BlockNote の変換
+  - **`markdown.rs` で、文中の素の http(s) の URL をリンクにするようにした**（BlockNote の変換はリンクにしていたので、貼り付けで後退しないように。`page post`・API・MCP で入れた本文も同じになる）。URL は ASCII の文字が続く所まで、末尾の句読点・閉じていない `)` は入れない
+  - テスト用データ `backend/crates/brikrs-core/testdata/markdown.json`（`to_blocks`・`from_blocks`）を、Rust（`cargo test`）と vitest（ビルドした wasm）の両方で確かめる。判定は `pasteMarkdown.test.ts`
+  - 置き換える前の BlockNote の変換の結果はテスト用データにしていない（vitest に DOM が無く、BlockNote の変換を動かせないため）。分かっている違い：数式（`$…$`・`$$…$$`）が数式になる、埋め込みの URL だけの行が埋め込みになる、段落の中の改行がそのまま改行になる
+  - wasm は 346KB → 585KB（gzip 約 150KB → 242KB）。ほとんどが pulldown-cmark。編集画面を開いたときだけ読み込む
 
 ### 5-2 「Markdown をコピー」をブラウザで
 
 - **目的**：ページの「…」メニューに「Markdown をコピー」を足す。サーバーを通さず、`page get` と同じ出力を得る
-- **完了条件**：同じページで `page get` と出力が一致する
+- **決めたこと**（2026-12-06）：front matter は付けない。本文の Markdown の先頭に `# タイトル` を足したものにする（front matter に要る作った人の名前・スレッドの判定は backend にあり、core に移すと作業が大きくなるため。人が読む・貼るには本文で足りる）。ページリンクの名前は、画面が持っているページの一覧（見えるページだけ）から作る
+- **完了条件**：同じページで `page get` の本文（front matter を除いた部分）と出力が一致する
+- **実施**（2026-12-06）：wasm に `markdownFromBlocks`（ページリンクの名前は `[[id, タイトル], …]` で渡す）。「…」メニューの「Markdown をコピー」は `import('./coreWasm')` で後から読み込み、編集中の最新の本文を変換する。クリップボードへは、Safari でも操作の続きとして扱われるように Promise のまま `ClipboardItem` で渡す。閲覧者が読む JS（index）は 380.15KB → 381.19KB（メニューの処理の分。wasm を読む処理は入っていない）
 
-### 5-3 画像の前処理
-
-- **目的**：今はブラウザの canvas で縮小している（`imageResize.ts`）。wasm（`image` クレートなど）にすると、Exif の向きの反映、WebP への変換、品質の細かい指定ができる
-- **懸念**：wasm が大きくなる（`image` は機能を絞っても数百KB 程度の見込み）。今の縮小で困っていなければ後回しでよい
-- **完了条件**：縦向きのスマホ写真が正しい向きで保存される。wasm は画像を貼ったときだけ読み込む
+### 5-3 画像の前処理（やめた。下の「やらないもの」）
 
 ### 5-4 共同編集・差分マージ（保留）
 
@@ -322,6 +327,7 @@
 ### やらないもの
 
 - **埋め込みを wasm のプラグインにする**：仕組みが大きくなるわりに、埋め込みの追加は年に数回。段階1-4の登録表で十分
+- **画像の前処理を wasm にする（旧 5-3）**：向きの反映と Exif を消すのは、今の canvas の縮小（`imageResize.ts`）で済んでいる。`image` クレートでも書き出せる WebP は可逆圧縮だけで、写真では JPEG より大きくなる。HEIC も読めない。wasm が数百KB 増えるのに見合う利点が無い。縮小のきれいさが気になったら、アイコンの縮小（`avatar::flatten_and_resize`）を一般化して jpeg-encoder で書き出す形を考える（2026-12-06）
 - **ブラウザ内の全文検索の索引**：公開範囲ごとに索引を分ける必要があり、見えないページの内容が漏れる危険がある。今の LIKE で困ったら、サーバー側（ngram・Mroonga）を先に考える
 
 ---

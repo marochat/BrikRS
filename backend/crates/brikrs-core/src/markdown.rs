@@ -98,6 +98,60 @@ fn embed_block(new_id: NewId, inline: &[Value]) -> Option<Value> {
     Some(block(new_id, kind, props, json!([]), vec![]))
 }
 
+/// 文字の中の素の http(s) の URL を、リンクにして分ける。
+/// URL は ASCII の、空白・`<>"` 以外の文字が続く所まで（日本語の文字が続けば、そこで終わる）。
+/// 末尾の句読点・閉じていない `)` は URL に入れない。英数字の直後から始まるもの（`xhttps://`）はリンクにしない
+fn autolink(s: &str, st: Styles) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    let mut plain = String::new();
+    while let Some(i) = find_url_start(rest) {
+        let tail = &rest[i..];
+        let mut end = tail.find(|c: char| !c.is_ascii() || c.is_ascii_whitespace() || c.is_ascii_control() || "<>\"".contains(c)).unwrap_or(tail.len());
+        loop {
+            let url = &tail[..end];
+            match url.chars().last() {
+                Some('.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*' | '_' | '~') => end -= 1,
+                Some(')') if url.matches(')').count() > url.matches('(').count() => end -= 1,
+                _ => break,
+            }
+        }
+        let url = &tail[..end];
+        let scheme = if url[..5].eq_ignore_ascii_case("https") { 8 } else { 7 };
+        plain.push_str(&rest[..i]);
+        if url.len() > scheme {
+            if !plain.is_empty() {
+                out.push(text(&std::mem::take(&mut plain), st, false));
+            }
+            out.push(json!({ "type": "link", "href": url, "content": [text(url, st, false)] }));
+        } else {
+            plain.push_str(url);
+        }
+        rest = &tail[end..];
+    }
+    plain.push_str(rest);
+    if !plain.is_empty() {
+        out.push(text(&plain, st, false));
+    }
+    out
+}
+
+/// 次の `http://`・`https://` の位置（大文字小文字は区別しない。英数字の直後のものは飛ばす）
+fn find_url_start(s: &str) -> Option<usize> {
+    let lower = s.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(j) = lower[from..].find("http") {
+        let i = from + j;
+        let after = &lower[i..];
+        let prev_alnum = s[..i].chars().last().is_some_and(|c| c.is_ascii_alphanumeric());
+        if !prev_alnum && (after.starts_with("http://") || after.starts_with("https://")) {
+            return Some(i);
+        }
+        from = i + 4;
+    }
+    None
+}
+
 /// Markdown を BlockNote のブロック配列にする。new_id はブロックの id を作る関数
 pub fn to_blocks(src: &str, new_id: NewId) -> Value {
     let opts = Options::ENABLE_TABLES
@@ -118,7 +172,18 @@ pub fn to_blocks(src: &str, new_id: NewId) -> Value {
         }
     };
 
+    // リンクの外で続けて届いた文字（Text 以外が来たら autolink して出す。太字などの切り替えも Start/End で来る）
+    let mut plain = String::new();
+
     for ev in Parser::new_ext(src, opts) {
+        let in_text = matches!(ev, Event::Text(_) | Event::Html(_) | Event::InlineHtml(_))
+            && links.is_empty()
+            && !matches!(stack.last().unwrap().kind, Kind::Code(_) | Kind::Image(_));
+        if !in_text && !plain.is_empty() {
+            for v in autolink(&std::mem::take(&mut plain), st) {
+                push_inline(&mut stack, &mut links, v);
+            }
+        }
         match ev {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {
@@ -285,6 +350,10 @@ pub fn to_blocks(src: &str, new_id: NewId) -> Value {
             Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => {
                 if matches!(stack.last().unwrap().kind, Kind::Code(_) | Kind::Image(_)) {
                     stack.last_mut().unwrap().inline.push(json!({ "text": s.as_ref() }));
+                } else if links.is_empty() {
+                    // リンクの外の文字は、続けて届いたもの（pulldown-cmark は `_(` などで分けて渡す）をまとめてから、
+                    // 素の URL をリンクにする（GFM の autolink literal。編集画面の貼り付けも同じ）
+                    plain.push_str(&s);
                 } else {
                     push_inline(&mut stack, &mut links, text(&s, st, false));
                 }
@@ -556,6 +625,39 @@ mod tests {
         assert_eq!(plain, "$5 と $10");
         let back = from_blocks(&v, &HashMap::new());
         assert_eq!(to_blocks(&back)[1]["props"]["formula"], "E = mc^2");
+    }
+
+    /// testdata/markdown.json（フロントの vitest も、ビルドした wasm で同じものを確かめる）
+    #[test]
+    fn shared_cases() {
+        let all: Value = serde_json::from_str(include_str!("../testdata/markdown.json")).unwrap();
+        for c in all["to_blocks"].as_array().unwrap() {
+            assert_eq!(to_blocks(c["md"].as_str().unwrap()), c["blocks"], "{}", c["name"]);
+        }
+        for c in all["from_blocks"].as_array().unwrap() {
+            let titles: Vec<(i32, String)> = serde_json::from_value(c["titles"].clone()).unwrap();
+            let titles: HashMap<i32, String> = titles.into_iter().collect();
+            assert_eq!(from_blocks(&c["blocks"], &titles), c["md"].as_str().unwrap(), "{}", c["name"]);
+        }
+    }
+
+    #[test]
+    fn links_bare_urls() {
+        let hrefs = |md: &str| -> Vec<String> {
+            let v = to_blocks(md);
+            v[0]["content"].as_array().unwrap().iter().filter_map(|i| i["href"].as_str().map(String::from)).collect()
+        };
+        assert_eq!(hrefs("見て https://example.com/a?b=1&c=2_d です"), ["https://example.com/a?b=1&c=2_d"]);
+        assert_eq!(hrefs("詳しくはhttps://example.com/です。"), ["https://example.com/"]);
+        assert_eq!(hrefs("(https://ja.wikipedia.org/wiki/A_(B)) と https://x.example."), ["https://ja.wikipedia.org/wiki/A_(B)", "https://x.example"]);
+        assert_eq!(hrefs("HTTPS://EXAMPLE.COM"), ["HTTPS://EXAMPLE.COM"]);
+        // リンクの中・コードの中・英数字の直後・中身の無いものはそのまま
+        assert!(hrefs("[https://a.example](https://b.example) `https://c.example` xhttps://d.example https://").len() == 1);
+        let v = to_blocks("見て https://example.com です");
+        assert_eq!(v[0]["content"][0]["text"], "見て ");
+        assert_eq!(v[0]["content"][1]["content"][0]["text"], "https://example.com");
+        assert_eq!(v[0]["content"][2]["text"], " です");
+        assert_eq!(from_blocks(&v, &HashMap::new()), "見て [https://example.com](https://example.com) です\n");
     }
 
     #[test]

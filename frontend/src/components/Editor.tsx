@@ -21,7 +21,8 @@ import {
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/mantine/style.css'
 import { api, type BookmarkData, type GistData, type PageDetail, type TweetData } from '../api'
-import { loadCore } from '../coreWasm'
+import { loadCore, loadedCore } from '../coreWasm'
+import { markdownToPaste } from '../pasteMarkdown'
 import { gistProps } from '../gist'
 import { tweetProps } from '../tweet'
 import type { MapProps } from '../gmaps'
@@ -60,28 +61,6 @@ const schema = BlockNoteSchema.create({
 
 type EditorBlock = typeof schema.Block
 type BrikEditor = typeof schema.BlockNoteEditor
-
-// Markdown らしい行（見出し・リスト・引用・コードフェンス・表）
-const MARKDOWN_LINE = /^\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|```|~~~|\|.*\|\s*$)/
-
-/**
- * 貼り付けた内容を Markdown として解釈するか。
- * - VS Code からのコピー：BlockNote の既定ではコードブロックになるので、言語が markdown なら Markdown として扱う
- * - HTML も付いているコピー：既定では HTML が優先されるので、プレーンテキストが明らかに Markdown ならそちらを使う
- * - プレーンテキストだけのコピー：既定の処理が Markdown として解釈するので任せる
- */
-function shouldPasteAsMarkdown(cd: DataTransfer, text: string): boolean {
-  const vscode = cd.getData('vscode-editor-data')
-  if (vscode) {
-    try {
-      return JSON.parse(vscode).mode === 'markdown'
-    } catch {
-      return false
-    }
-  }
-  if (cd.types.includes('blocknote/html') || !cd.types.includes('text/html')) return false
-  return text.split(/\r?\n/).filter((l) => MARKDOWN_LINE.test(l)).length >= 2
-}
 
 // 投稿欄の案内文（ページ本文の欄と見分けられるように）
 const quickPostDictionary = {
@@ -145,6 +124,29 @@ function pickInlineImages(editor: BrikEditor) {
   input.click()
 }
 
+/**
+ * Markdown を、サーバー（`page post`・API・MCP）と同じ変換（wasm）でブロックにして貼る。
+ * 貼ったら true。wasm をまだ読み込めていなければ BlockNote の変換で貼る。
+ * 埋め込み（YouTube の URL だけ、など）になるものを文の途中に貼ったときは、既定の処理（リンクの文字）に任せて false
+ */
+function pasteMarkdownBlocks(editor: BrikEditor, md: string): boolean {
+  const core = loadedCore()
+  if (!core) {
+    editor.pasteMarkdown(md)
+    return true
+  }
+  const blocks = core.markdownToBlocks(md) as PartialBlock<typeof schema.blockSchema>[]
+  if (!blocks.length) return false
+  const here = editor.getTextCursorPosition().block
+  const hasText = Array.isArray(here.content) && here.content.length > 0
+  const only = blocks.length === 1 ? blocks[0] : null
+  const noText = only && only.type !== 'paragraph' && (only.content === undefined || (Array.isArray(only.content) && !only.content.length))
+  if (noText && hasText) return false
+  // BlockNote の pasteMarkdown も、HTML → ブロック → blocksToFullHTML の順で同じ所に行き着く（置き方は今までと同じ）
+  editor.pasteHTML(editor.blocksToFullHTML(blocks), true)
+  return true
+}
+
 export function useBrikEditor(initialContent: unknown[], dictionary = locales.ja) {
   const editor = useCreateBlockNote({
     schema,
@@ -154,7 +156,6 @@ export function useBrikEditor(initialContent: unknown[], dictionary = locales.ja
     uploadFile:async (file) => (await api.uploadImage(file)).url,
     pasteHandler: ({ event, editor, defaultPasteHandler }) => {
       const cd = event.clipboardData
-      const text = cd?.getData('text/plain') ?? ''
       // コードブロックの中ではそのまま文字として貼る（既定の処理に任せる）
       const inCode = editor.getTextCursorPosition().block.type === 'codeBlock'
       // 表のセルに画像を貼ったら、表の外ではなくセルの中に入れる
@@ -163,11 +164,10 @@ export function useBrikEditor(initialContent: unknown[], dictionary = locales.ja
         insertInlineImages(editor as BrikEditor, images)
         return true
       }
-      if (cd && text && !inCode && shouldPasteAsMarkdown(cd, text)) {
-        editor.pasteMarkdown(text)
-        return true
-      }
-      return defaultPasteHandler()
+      const md = cd && !inCode ? markdownToPaste(cd) : null
+      if (md !== null && pasteMarkdownBlocks(editor as BrikEditor, md)) return true
+      // HTML 付きのコピーを Markdown として読むかは markdownToPaste で決めた（BlockNote の判定は使わない）
+      return defaultPasteHandler({ prioritizeMarkdownOverHTML: false })
     },
   })
   useImeDebug(editor)

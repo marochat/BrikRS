@@ -1,12 +1,20 @@
 // brikrs-core（サーバーと同じ Rust の処理）を wasm で使う。
 // 閲覧者には配らない：このファイルは Editor（遅延読み込み）と、そこから開くダイアログ、
 // アイコンの切り取り（AvatarEditor、遅延読み込み）からだけ import する。
+// それ以外（ページの「…」メニューの「Markdown をコピー」）からは `import('./coreWasm')` で後から読み込む。
 // wasm 本体（.wasm）は loadCore() を初めて呼んだときに読み込む。
 // src/wasm/ は `npm run wasm` で作る（`npm run dev` の前にも自動で走る）
 
 import { useEffect, useState } from 'react'
 // `import * as` にすると、名前空間を作る補助関数が閲覧者の JS（index）に入るので、名前を並べて import する
-import init, { avatarFromRgba, embedFromInput, frameSrc, version } from './wasm/brikrs_core_wasm'
+import init, {
+  avatarFromRgba,
+  embedFromInput,
+  frameSrc,
+  markdownFromBlocks,
+  markdownToBlocks,
+  version,
+} from './wasm/brikrs_core_wasm'
 import type { MapProps } from './gmaps'
 import { APP_VERSION } from './version'
 
@@ -30,6 +38,18 @@ const core = {
    * （サーバーと同じ検査を通したもの）。作れなければ例外
    */
   avatarFromRgba,
+  /**
+   * Markdown をブロックにする（`page post`・API・MCP の取り込みと同じ変換）。
+   * ブロックの id は貼り付けごとに違う接頭辞＋連番（crypto.randomUUID は http の開発環境で使えないので Math.random）
+   */
+  markdownToBlocks(md: string): unknown[] {
+    const prefix = Math.random().toString(36).slice(2, 10) + '-'
+    return JSON.parse(markdownToBlocks(md, prefix)) as unknown[]
+  },
+  /** ブロックを Markdown にする（`page get` の本文と同じ変換）。titles はページリンクの表示名（見えるページだけ） */
+  markdownFromBlocks(blocks: unknown[], titles: { id: number; title: string }[]): string {
+    return markdownFromBlocks(JSON.stringify(blocks), JSON.stringify(titles.map((p) => [p.id, p.title])))
+  },
 }
 export type Core = typeof core
 
@@ -48,6 +68,9 @@ export function loadCore(): Promise<Core> {
   })
   return loading
 }
+
+/** 読み込み済みなら wasm、まだなら null（貼り付けのように、待てない所で使う） */
+export const loadedCore = (): Core | null => loaded
 
 /**
  * コンポーネントから wasm を使う。読み込み中は core が null。

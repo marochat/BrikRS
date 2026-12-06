@@ -14,6 +14,18 @@ Notion ライクな軽量 wiki / ミニブログ。
 > 不具合の報告や要望は Issue で受け付けますが、対応や修正の時期・可否はお約束できません。利用は自己責任でお願いします（[LICENSE](LICENSE) のとおり無保証です）。
 > コードとドキュメントの大部分は、AI のコーディング支援ツール（[Claude Code](https://claude.com/claude-code)）を使って書いています。仕様・設計の判断と、動作の確認・運用は作者が行っています。
 
+## スクリーンショット
+
+![閲覧画面（ログインしていない人の見え方）](docs/images/page-view.png)
+
+| 編集（「/」でブロックを挿入） | タイムライン（ダーク表示） |
+|---|---|
+| ![編集画面](docs/images/editor.png) | ![タイムライン](docs/images/timeline-dark.png) |
+| **管理画面（アクセス解析）** | **API トークン（スクリプト・MCP 用）** |
+| ![アクセス解析](docs/images/admin-access.png) | ![API トークン](docs/images/api-tokens.png) |
+
+画面は初期データ（サンプルページ）を入れた直後のもの。アクセス解析の数字と、タイムラインの投稿・返信・アイコン・トークンは撮影用に入れたデモのデータ。
+
 ## 起動方法
 
 ### A. コンテナで動かす（本番と同じ形）
@@ -37,7 +49,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 
 編集画面の wasm：`npm run dev` は、先に `npm run wasm`（[frontend/scripts/build-wasm.mjs](frontend/scripts/build-wasm.mjs)）で `backend/crates/brikrs-core-wasm` をビルドし、`frontend/src/wasm/`（Git 管理外）に置く。初めてのときは `rustup target add wasm32-unknown-unknown` と `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る。wasm-bindgen-cli の版は `backend/Cargo.lock` の wasm-bindgen と完全に同じでなければならず、Dockerfile の `WASM_BINDGEN_VERSION` も合わせる（食い違っていれば `npm run wasm` が止まって、入れるべき版を表示する）。`npm run build` を手元で走らせるときも、先に `npm run wasm` が要る（Docker のビルドでは wasm のステージが作る）。wasm は編集画面（Editor）を開いたときだけ読み込み、閲覧者には配らない。Rust 側を変えたら `npm run wasm` で作り直す（版番号が画面と違えばブラウザのコンソールに警告が出る）
 
-テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む。MCP サーバーは `cargo test -p brikrs-mcp`）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせ（API トークンの読み取り・書き込み・失効・期限切れ、`/mcp` も）を、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（20秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
+テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む。MCP サーバーは `cargo test -p brikrs-mcp`）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定と Markdown の変換がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)・[markdown.json](backend/crates/brikrs-core/testdata/markdown.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせ（API トークンの読み取り・書き込み・失効・期限切れ、`/mcp` も）を、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（20秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
 
 ## 初期データ（サンプルページ）
 
@@ -100,7 +112,8 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 - **目次**：見出しが2つ以上あるページで、広い画面は左のページツリーの下、狭い画面はページ上部に出す。クリックでその見出しへ移動。編集中は保存のたびに更新
 - **ハッシュタグ**：本文の `#Rust` のような語をクリックすると、そのタグで検索する（閲覧画面とタイムラインで。編集画面ではふつうの文字）。URL の `#section`、数字だけの `#1` は対象外
 - **共有用のタイトル・説明（OGP）**：`/p/<id>` の HTML の `<head>` に、ページのタイトル・本文の冒頭・最初の画像を入れる。X などに貼るとカードになる
-- **Markdown の貼り付け**：VS Code からコピーした Markdown や、HTML 付きでも中身が明らかに Markdown のテキストは、見出し・リスト・コードなどの書式として貼られる（VS Code からのそれ以外の言語のコードは従来どおりコードブロック）
+- **Markdown の貼り付け**：プレーンテキスト、VS Code からコピーした Markdown、HTML 付きでも中身が明らかに Markdown のテキストは、見出し・リスト・コード・数式などの書式として貼られる（VS Code からのそれ以外の言語のコードは従来どおりコードブロック）。変換は `brikrs page post`・API・MCP の取り込みと同じ（wasm）で、YouTube・X の投稿・Google マップの URL だけの行は埋め込みになり、文中の素の URL はリンクになる
+- **Markdown をコピー**：ページの「…」メニューから、本文を Markdown でクリップボードへ（先頭にタイトルの見出し）。`brikrs page get` の本文と同じ変換を、サーバーを通さずブラウザ（wasm）で行う
 - **ページリンク**：本文で `@` → ページを選ぶとリンクになる。リンク先を改名しても最新のタイトルで表示される。一致するページが無ければ、その場で子ページとして作成してリンクできる
 - **検索**：`Ctrl+K`（⌘K）。スペース区切りで AND 検索。タイトルと本文が対象で、ヒット箇所を強調表示
 - **画像**：`/画像` からアップロード、または貼り付け。PNG / JPEG / GIF / WebP、10MBまで
@@ -307,7 +320,7 @@ deploy/push-image.sh myserver          # brikrs:0.2.0 と brikrs:latest を作�
 | フロントの JS（閲覧者が読む分） | 約270KB（gzip 約83KB）。BlockNote を分けた後（2026-10-25）。分ける前は約1.2MB（gzip 約370KB） |
 | フロントの CSS（閲覧者が読む分） | 約205KB（gzip 約30KB）。Bootstrap を含む |
 | フロントの JS（編集者が追加で読む Editor） | 約990KB（gzip 約300KB） |
-| 編集画面の wasm（brikrs-core、編集者だけが読む） | 約297KB（gzip 約128KB）。2026-12-05、Mac。イメージは約0.3MB 増える |
+| 編集画面の wasm（brikrs-core、編集者だけが読む） | 約297KB（gzip 約128KB）。2026-12-05、Mac。イメージは約0.3MB 増える。0.24 でアイコンの JPEG 化を足して約346KB、Markdown の変換（pulldown-cmark）を足して約585KB（gzip 約242KB）（2026-12-06） |
 
 ## ディレクトリ
 

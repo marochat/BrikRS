@@ -13,6 +13,8 @@ crate-type = ["cdylib"]
 [dependencies]
 brikrs-core = { path = "../brikrs-core" }
 # ユーザーアイコンの JPEG 化（依存なしの小さなエンコーダー。画像の解読はブラウザが行う）
+# ブロックの JSON の受け渡し（brikrs-core と同じもの）
+serde_json = "1.0.154"
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 # frontend/scripts/build-wasm.mjs が、この版と wasm-bindgen-cli の版・Dockerfile の WASM_BINDGEN_VERSION が
 # 揃っているかを確かめる。上げるときは3か所を一緒に変える

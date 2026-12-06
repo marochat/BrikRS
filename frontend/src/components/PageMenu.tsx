@@ -28,6 +28,8 @@ type Props = {
   canEdit: boolean
   onSettings: (s: PageSettings) => void
   onTrash: () => void
+  /** 本文を Markdown でクリップボードへ（ロック中でも使える） */
+  onCopyMarkdown: () => void
 }
 
 const LAYOUT_LABELS: Record<PageLayout, string> = {
@@ -36,7 +38,7 @@ const LAYOUT_LABELS: Record<PageLayout, string> = {
   database: 'データベース',
 }
 
-/** ページの「…」メニュー：公開範囲・下書き、ロック、表示形式、（タイムラインなら）ゲストコメント・リアクション、テンプレート、ゴミ箱 */
+/** ページの「…」メニュー：公開範囲・下書き、ロック、表示形式、（タイムラインなら）ゲストコメント・リアクション、Markdown をコピー、テンプレート、ゴミ箱 */
 export default function PageMenu({
   canManageAccess,
   accessSummary,
@@ -49,6 +51,7 @@ export default function PageMenu({
   canEdit,
   onSettings,
   onTrash,
+  onCopyMarkdown,
 }: Props) {
   const { site } = useApp()
   const [open, setOpen] = useState(false)
@@ -155,6 +158,14 @@ export default function PageMenu({
             </li>
           </>
         )}
+        <li>
+          <hr className="dropdown-divider" />
+        </li>
+        <li>
+          <button className="dropdown-item" onClick={pick(onCopyMarkdown)}>
+            Markdown をコピー
+          </button>
+        </li>
         <li>
           <hr className="dropdown-divider" />
         </li>

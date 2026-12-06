@@ -28,6 +28,23 @@ type Patch = { title?: string; icon?: string; content?: unknown[] }
 
 const SAVE_DELAY_MS = 800
 
+/**
+ * 文字をクリップボードへ。text は後から決まる（wasm の読み込みを待つ）ので、Safari でも操作の続きとして扱われるように、
+ * Promise のまま ClipboardItem に渡す。使えなければ writeText
+ */
+async function copyText(text: Promise<string>) {
+  if (typeof ClipboardItem !== 'undefined') {
+    try {
+      const blob = text.then((t) => new Blob([t], { type: 'text/plain' }))
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
+      return
+    } catch {
+      // 下の writeText で試す（作れなかったときは、そこでも同じ理由で失敗する）
+    }
+  }
+  await navigator.clipboard.writeText(await text)
+}
+
 export default function PageView({ id }: { id: number }) {
   const { me, editing, setEditing, pages, patchPage, reloadPages, setToc } = useApp()
   // 目次の元になる本文（保存のたびに更新する。打鍵ごとには作り直さない）
@@ -56,6 +73,9 @@ export default function PageView({ id }: { id: number }) {
   // ロック中のページは、作った人と管理者のほかは閲覧だけ
   const locked = !!page && lockedForMe(me, page)
   const editable = editing && !locked
+  /** 「Markdown をコピー」の結果の知らせ（数秒で消す） */
+  const [copyNote, setCopyNote] = useState<string | null>(null)
+  const copyNoteTimer = useRef<number | undefined>(undefined)
   /** エディタの最新の本文（閲覧モードへ戻したとき、BlockView にこれを出す） */
   const latestContent = useRef<unknown[] | null>(null)
 
@@ -289,6 +309,28 @@ export default function PageView({ id }: { id: number }) {
     return kids.reduce((n, k) => n + 1 + countDescendants(k.id), 0)
   }
 
+  /**
+   * 「Markdown をコピー」：`page get` の本文と同じ変換（wasm）を、サーバーを通さずに行う。
+   * 先頭にタイトルの見出しを付ける（front matter は付けない）。ページリンクの名前は見えるページの一覧から
+   */
+  const copyMarkdown = () => {
+    const content = latestContent.current ?? page?.content ?? []
+    const t = title.trim()
+    const text = import('../coreWasm').then(async ({ loadCore }) => {
+      const body = (await loadCore()).markdownFromBlocks(content, pages)
+      if (!t) return body
+      return body.trim() ? `# ${t}\n\n${body}` : `# ${t}\n`
+    })
+    copyText(text).then(
+      () => {
+        setCopyNote('Markdown をコピーしました')
+        window.clearTimeout(copyNoteTimer.current)
+        copyNoteTimer.current = window.setTimeout(() => setCopyNote(null), 2500)
+      },
+      (e: unknown) => alert(`コピーできませんでした：${(e as Error).message}`),
+    )
+  }
+
   const openHistory = async () => {
     // 未保存の編集を先に履歴へ反映させる
     await flush()
@@ -392,7 +434,8 @@ export default function PageView({ id }: { id: number }) {
           <div className="page-actions">
             {editing && (
               <>
-                {editable && (
+                {copyNote && <span className="save-state">{copyNote}</span>}
+                {editable && !copyNote && (
                   <span className={`save-state ${saveState}`}>
                     {
                       {
@@ -453,6 +496,7 @@ export default function PageView({ id }: { id: number }) {
                   canEdit={!locked}
                   onSettings={changeSettings}
                   onTrash={remove}
+                  onCopyMarkdown={copyMarkdown}
                 />
               </>
             )}
