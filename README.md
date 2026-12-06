@@ -150,6 +150,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
     ```sh
     claude mcp add --transport http brikrs --scope user https://wiki.example.org/mcp --header "Authorization: Bearer brk_..."
     ```
+    - `--scope user` は、自分だけ・どのフォルダからでも使える登録（省略すると `local`：登録したフォルダだけ）。下の stdio 版も同じ。**`--scope project` は使わない**（リポジトリの `.mcp.json` にトークンが書かれ、コミットすると漏れる）
     - 中では `/api/v1/` を同じプロセスの中で呼ぶので、見える範囲・回数制限・ログは `/api/v1/` と同じ。セッションを持たず（サーバーのメモリに何も残さない）、JSON で返す（SSE を使わない）
     - Host が `PUBLIC_URL` のホストの要求だけを受け付ける（未設定なら localhost だけ）。`Origin` が付いていれば、`PUBLIC_URL` と `MCP_ALLOWED_ORIGINS`（カンマ区切り）に無いものは 403（ブラウザからの DNS リバインディング対策）。Cookie が付いていれば 400、トークンが無い・使えなければ 401。無効のときは 404
     - claude.ai・Gemini のコネクタ（OAuth が要る）は、まだ使えない（ROADMAP 4-3）
@@ -157,7 +158,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
     ```sh
     # 入れる（Rust が要る。版はサーバーと揃える）
     cargo install --locked --git https://github.com/marochat/BrikRS --tag v0.21.0 brikrs-mcp
-    # Claude Code に登録する（--scope user で、どのフォルダからでも使える）
+    # Claude Code に登録する（--scope は上と同じ）
     claude mcp add brikrs --scope user -e BRIKRS_URL=https://wiki.example.org -e BRIKRS_TOKEN=brk_... -- brikrs-mcp
     ```
     - BRIKRS_URL は https だけ（http は localhost だけ。トークンを平文で流さないため）。転送（リダイレクト）には従わない。起動時に `/api/v1/me` でトークンを確かめ、使えなければ理由を出して終わる
