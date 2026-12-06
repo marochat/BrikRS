@@ -829,6 +829,30 @@ async fn check_token_writes(w: &World, rep: &mut Report) {
 // ---------- 書き込み ----------
 
 /// API 専用ユーザー（パスワードなし）と、管理画面でのトークンの管理
+/// 表示名：自分で変えられる（/api/me/display-name）、管理者は誰のものでも変えられる。空・長すぎは 400
+async fn check_display_name(w: &World, rep: &mut Report) {
+    let (owner, admin) = (w.c(Role::Owner), w.c(Role::Admin));
+    let (_, me) = owner.get("/api/me").await;
+    let (id, orig) = (me["user"]["id"].as_i64().unwrap_or_default(), me["user"]["display_name"].as_str().unwrap_or_default().to_string());
+    let set = |c: &'static str| json!({ "display_name": c });
+    let (st, r) = owner.req(Method::PUT, "/api/me/display-name", Some(set("  新しい名前  "))).await;
+    rep.eq("自分の表示名を変える（前後の空白は除く）".into(), (st, r["display_name"].as_str()), (200, Some("新しい名前")));
+    let (_, me) = owner.get("/api/me").await;
+    rep.eq("変えた表示名が /api/me に出る".into(), me["user"]["display_name"].as_str(), Some("新しい名前"));
+    let (st, _) = owner.req(Method::PUT, "/api/me/display-name", Some(set("   "))).await;
+    rep.eq("空の表示名".into(), st, 400);
+    let (st, _) = owner.req(Method::PUT, "/api/me/display-name", Some(json!({ "display_name": "あ".repeat(129) }))).await;
+    rep.eq("129文字の表示名".into(), st, 400);
+    let (st, _) = w.c(Role::Guest).req(Method::PUT, "/api/me/display-name", Some(set("x"))).await;
+    rep.eq("Guest が表示名を変える".into(), st, 401);
+    // 他の人の表示名は、管理者だけが変えられる
+    let path = format!("/api/users/{id}");
+    let (st, _) = w.c(Role::Insider).req(Method::PUT, &path, Some(set("乗っ取り"))).await;
+    rep.eq("Insider が他の人の表示名を変える".into(), st, 403);
+    let (st, r) = admin.req(Method::PUT, &path, Some(json!({ "display_name": orig }))).await;
+    rep.eq("管理者が他の人の表示名を変える".into(), (st, r["display_name"].as_str()), (200, Some(orig.as_str())));
+}
+
 async fn check_api_only_users(w: &World, rep: &mut Report) {
     let admin = w.c(Role::Admin);
     let login = |user: &'static str, pw: &'static str| async move {
@@ -1488,6 +1512,7 @@ async fn access_matrix() {
     check_writes(&w, &mut rep).await;
     check_token_writes(&w, &mut rep).await;
     check_api_only_users(&w, &mut rep).await;
+    check_display_name(&w, &mut rep).await;
     check_mcp(&env, &w, &fx, &mut rep).await;
     check_oauth(&env, &w, &mut rep).await;
     check_auth_failure_limit(&env, &w, &mut rep).await;

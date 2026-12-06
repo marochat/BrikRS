@@ -8,7 +8,7 @@ const ApiTokens = lazy(() => import('./ApiTokens'))
 const emptyForm = { username: '', display_name: '', password: '', is_admin: false, api_only: false }
 
 export default function UsersAdmin() {
-  const { me } = useApp()
+  const { me, setMe } = useApp()
   const [users, setUsers] = useState<User[]>([])
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState<string | null>(null)
@@ -39,6 +39,16 @@ export default function UsersAdmin() {
     run(async () => {
       await api.createUser(form)
       setForm(emptyForm)
+    })
+  }
+
+  const rename = (u: User) => {
+    const name = prompt(`${u.username} の表示名（1〜128文字）`, u.display_name)?.trim()
+    if (!name || name === u.display_name) return
+    run(async () => {
+      const r = await api.updateUser(u.id, { display_name: name })
+      // 自分の名前なら、ナビゲーションなどの表示もすぐ変える
+      if (me && u.id === me.id) setMe({ ...me, display_name: r.display_name })
     })
   }
 
@@ -92,7 +102,12 @@ export default function UsersAdmin() {
                 <Fragment key={u.id}>
                   <tr>
                     <td>{u.username}</td>
-                    <td>{u.display_name}</td>
+                    <td>
+                      {u.display_name}
+                      <button className="btn btn-sm btn-link py-0 px-1 align-baseline" title="表示名を変更" onClick={() => rename(u)}>
+                        変更
+                      </button>
+                    </td>
                     <td>
                       <input
                         className="form-check-input"

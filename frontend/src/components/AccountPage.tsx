@@ -41,6 +41,7 @@ export default function AccountPage() {
         </p>
       </div>
       <VersionNotice />
+      <DisplayNameSettings />
       <ThemeSettings />
       <TotpSettings />
       <Suspense fallback={null}>
@@ -86,6 +87,48 @@ export default function AccountPage() {
         </div>
       </form>
     </div>
+  )
+}
+
+/** 自分の表示名（ページの作成者・タイムラインの投稿者として出る名前）。ユーザー名（ログインに使う）は変えられない */
+function DisplayNameSettings() {
+  const { me, setMe } = useApp()
+  const [name, setName] = useState(me?.display_name ?? '')
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const changed = !!me && name.trim() !== '' && name.trim() !== me.display_name
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!me) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      const u = await api.setDisplayName(name)
+      setMe({ ...me, display_name: u.display_name })
+      setName(u.display_name)
+      setMsg({ ok: true, text: '表示名を変更しました' })
+    } catch (err) {
+      setMsg({ ok: false, text: (err as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="card shadow-sm" onSubmit={submit}>
+      <div className="card-header brand-font">表示名</div>
+      <div className="card-body vstack gap-3">
+        <label className="form-label mb-0">
+          表示名（ページの作成者・投稿者として出る名前。ログインに使うユーザー名 {me?.username} は変わりません）
+          <input className="form-control mt-1" value={name} maxLength={128} onChange={(e) => setName(e.target.value)} />
+        </label>
+        {msg && <p className={`m-0 ${msg.ok ? 'ok' : 'error'}`}>{msg.text}</p>}
+        <button type="submit" className="btn btn-primary align-self-start" disabled={busy || !changed}>
+          変更する
+        </button>
+      </div>
+    </form>
   )
 }
 

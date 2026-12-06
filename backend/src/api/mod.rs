@@ -47,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/me", get(session::me))
         .route("/me/password", post(session::change_password))
         .route("/me/theme", put(session::set_theme))
+        .route("/me/display-name", put(session::set_display_name))
         .route("/login", post(session::login))
         .route("/login/totp", post(session::login_totp))
         .route("/me/totp", get(totp::status))

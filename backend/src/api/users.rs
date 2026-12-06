@@ -40,7 +40,7 @@ pub fn validate_username(name: &str) -> AppResult<()> {
     }
 }
 
-fn validate_display_name(name: &str) -> AppResult<()> {
+pub(crate) fn validate_display_name(name: &str) -> AppResult<()> {
     if name.trim().is_empty() || name.chars().count() > 128 {
         return Err(AppError::BadRequest(
             "表示名は1〜128文字にしてください".into(),

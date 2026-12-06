@@ -206,6 +206,23 @@ pub async fn set_theme(
 }
 
 #[derive(Deserialize)]
+pub struct DisplayNameReq {
+    display_name: String,
+}
+
+/// 自分の表示名を変える（ページの作成者・タイムラインの投稿者の表示に使う。管理者は「ユーザー」から誰のものでも変えられる）
+pub async fn set_display_name(
+    State(st): State<AppState>,
+    AuthUser(cu): AuthUser,
+    Json(req): Json<DisplayNameReq>,
+) -> AppResult<Json<PublicUser>> {
+    super::users::validate_display_name(&req.display_name)?;
+    let mut am: user::ActiveModel = cu.user.into();
+    am.display_name = Set(req.display_name.trim().to_string());
+    Ok(Json(am.update(&st.db).await?.into()))
+}
+
+#[derive(Deserialize)]
 pub struct ChangePasswordReq {
     current_password: String,
     new_password: String,

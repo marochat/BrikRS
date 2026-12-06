@@ -411,6 +411,7 @@ export const api = {
     csrfToken = null
   },
   setTheme: (theme: ThemePref) => request<User>('PUT', '/me/theme', { theme }),
+  setDisplayName: (display_name: string) => request<User>('PUT', '/me/display-name', { display_name }),
   changePassword: (current_password: string, new_password: string) =>
     request('POST', '/me/password', { current_password, new_password }),
 
