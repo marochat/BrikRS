@@ -7,6 +7,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use axum_extra::extract::CookieJar;
 use chrono::{DateTime, Utc};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde_json::{Value, json};
@@ -15,6 +16,7 @@ use crate::{
     access::Access,
     AppState,
     api::{self, pages},
+    auth::SESSION_COOKIE,
     entity::page,
     error::{AppError, AppResult},
     refs,
@@ -239,7 +241,7 @@ pub async fn sitemap(State(st): State<AppState>, headers: HeaderMap) -> AppResul
     }
     let rows: Vec<(i32, DateTime<Utc>)> = q
         .order_by_desc(page::Column::UpdatedAt)
-        .limit(SITEMAP_MAX_URLS - 1)
+        .limit(SITEMAP_MAX_URLS)
         .into_tuple()
         .all(&st.db)
         .await?;
@@ -252,7 +254,7 @@ pub async fn sitemap(State(st): State<AppState>, headers: HeaderMap) -> AppResul
         }
         x += "</url>\n";
     };
-    url(&format!("{base}/"), rows.first().map(|r| r.1));
+    // "/" は先頭のページへ移すだけのページなので入れない（行き先の /p/{id} が正しい URL）
     for (id, updated) in &rows {
         url(&format!("{base}/p/{id}"), Some(*updated));
     }
@@ -342,6 +344,45 @@ pub async fn spa_index(State(st): State<AppState>) -> Response {
         Some(index) => render_index(&st, &index, None),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// "/"：ログインしていなければ、ゲストに見えるルートの先頭のページへ 302 で移す（画面の JS と同じ行き先）。
+/// "/" 自体は中身の無いページなので、検索エンジンに行き先をサーバーの応答で示す。
+/// 先頭のページは並べ替えで変わるので 301 にはしない。
+/// ログイン中（セッションの Cookie がある）は、本人にしか見えないページが先頭のこともあるので、今までどおり画面の JS に任せる
+pub async fn home(State(st): State<AppState>, jar: CookieJar) -> Response {
+    let Some(index) = st.index_html.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if jar.get(SESSION_COOKIE).is_none() {
+        match first_guest_page(&st).await {
+            Ok(Some(id)) => {
+                return (
+                    StatusCode::FOUND,
+                    [
+                        (header::LOCATION, HeaderValue::from_str(&format!("/p/{id}")).unwrap()),
+                        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+                    ],
+                )
+                    .into_response();
+            }
+            // ゲストに見えるページが無ければ、画面の「まだページがありません」
+            Ok(None) => {}
+            Err(e) => tracing::warn!("トップの行き先の取得に失敗: {e:?}"),
+        }
+    }
+    render_index(&st, &index, None)
+}
+
+/// ゲストに見えるルートのページのうち、並び順で先頭のもの
+async fn first_guest_page(st: &AppState) -> AppResult<Option<i32>> {
+    let acc = Access::guest(&st.db).await?;
+    // all() は並び順（sort_order, id）で並んでいる
+    Ok(acc
+        .all()
+        .iter()
+        .find(|p| p.parent_id.is_none() && !acc.hidden().contains(&p.id))
+        .map(|p| p.id))
 }
 
 /// /p/{id} の HTML。画面は SPA のままで、<head> にそのページのタイトルと説明を差し込む。

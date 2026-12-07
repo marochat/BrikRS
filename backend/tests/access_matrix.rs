@@ -581,7 +581,26 @@ async fn check_reads(w: &World, fx: &Fixtures, rep: &mut Report) {
     // ログインしていても、sitemap.xml はゲストとして作る
     let (_, sitemap_admin) = w.c(Role::Admin).raw(Method::GET, "/sitemap.xml", None).await;
     rep.eq("sitemap.xml はログインしていても同じ".into(), sitemap_admin == sitemap, true);
-    rep.eq("sitemap.xml にサイトの最上位".into(), sitemap.contains(&format!("<loc>{}/</loc>", w.base)), true);
+    // "/" は先頭のページへ移すだけなので sitemap.xml に入れない
+    rep.eq("sitemap.xml に / は無い".into(), sitemap.contains(&format!("<loc>{}/</loc>", w.base)), false);
+    // "/"：ゲストは、ゲストに見えるルートの先頭のページ（画面の JS と同じ行き先）へ 302。ログイン中は SPA のまま
+    {
+        let (_, list) = guest.get("/api/pages").await;
+        let first = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["parent_id"].is_null())
+            .min_by_key(|p| (p["sort_order"].as_i64(), p["id"].as_i64()))
+            .and_then(|p| p["id"].as_i64())
+            .expect("ゲストに見えるルートのページ");
+        let no_follow = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        let res = no_follow.get(format!("{}/", w.base)).send().await.unwrap();
+        let loc = res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
+        rep.eq("ゲストの / は先頭のページへ".into(), (res.status().as_u16(), loc), (302, Some(format!("/p/{first}"))));
+        let (st, html) = w.c(Role::Admin).raw(Method::GET, "/", None).await;
+        rep.eq("ログイン中の / は SPA".into(), (st, html.contains("<title>")), (200, true));
+    }
     let (_, robots) = guest.raw(Method::GET, "/robots.txt", None).await;
     rep.eq("robots.txt に sitemap.xml".into(), robots.contains(&format!("Sitemap: {}/sitemap.xml", w.base)), true);
     for (i, f) in fx.0.iter().enumerate() {

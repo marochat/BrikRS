@@ -364,6 +364,8 @@ async fn serve() -> anyhow::Result<()> {
         .route("/feed.atom", get(public::site_feed))
         .route("/p/{id}/feed.atom", get(public::page_feed))
         .route("/p/{id}", get(public::page_html))
+        // "/"：ログインしていなければ先頭のページへ 302（index.html が無いときは 404）
+        .route("/", get(public::home))
         .route("/sitemap.xml", get(public::sitemap))
         .route("/robots.txt", get(public::robots))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
