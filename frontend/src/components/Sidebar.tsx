@@ -21,7 +21,7 @@ type DropTarget = { id: number; pos: DropPos }
 
 /** ページツリー。広い画面では左の列、狭い画面ではオフキャンバス（左から出るパネル）になる */
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { editing, pages, setPages, reloadPages, toc } = useApp()
+  const { editing, pages, setPages, reloadPages, toc, unread } = useApp()
   const route = useRoute()
   const currentId = route.name === 'page' ? route.id : null
   const tree = useMemo(() => childrenMap(pages), [pages])
@@ -187,6 +187,11 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             {timeline && (
               <span className="tree-badge" title="タイムライン（投稿はページを開くと表示）">
                 {(tree.get(p.id) ?? []).length}
+              </span>
+            )}
+            {timeline && !!unread[p.id] && (
+              <span className="tree-badge tree-badge-new" title="前に開いたあとの新しい投稿・返信">
+                新着 {unread[p.id]}
               </span>
             )}
             {database && (

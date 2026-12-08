@@ -5,6 +5,7 @@ import { AppContext, type AppState } from './AppContext'
 import { navigate, pagePath, useRoute } from './router'
 import { setThemePref } from './theme'
 import type { TocItem } from './toc'
+import { markSeenLocally, seenQuery } from './seen'
 import { getSessionId, getVisitorId } from './visitor'
 import NavBar from './components/NavBar'
 import Sidebar from './components/Sidebar'
@@ -80,6 +81,46 @@ export default function App() {
     refreshPendingComments()
   }, [refreshPendingComments, path])
 
+  // タイムラインの新着（サイドバーのバッジ）。画面遷移のたびと、タイムラインを開いたときに数え直す
+  const [unread, setUnread] = useState<Record<number, number>>({})
+  const unreadSeq = useRef(0)
+  // 開いた時刻をサーバーへ送っている途中のタイムライン（その間の数え直しでバッジが戻らないように、数を捨てる）
+  const seenPending = useRef(new Set<number>())
+  const loggedIn = !!me
+  const refreshUnread = useCallback(() => {
+    // 前の問い合わせが後から返ってきても、古い数で上書きしない
+    const seq = ++unreadSeq.current
+    api
+      .timelineUnread(loggedIn ? '' : seenQuery())
+      .then((items) => {
+        if (seq !== unreadSeq.current) return
+        setUnread(Object.fromEntries(items.filter((i) => !seenPending.current.has(i.id)).map((i) => [i.id, i.count])))
+      })
+      .catch(() => {})
+  }, [loggedIn])
+  useEffect(() => {
+    if (ready) refreshUnread()
+  }, [ready, refreshUnread, path])
+  const markTimelineSeen = useCallback(
+    (id: number) => {
+      setUnread((u) => (u[id] ? { ...u, [id]: 0 } : u))
+      if (loggedIn) {
+        seenPending.current.add(id)
+        api
+          .markTimelineSeen(id)
+          .catch(() => {})
+          .finally(() => {
+            seenPending.current.delete(id)
+            refreshUnread()
+          })
+      } else {
+        markSeenLocally(id)
+        refreshUnread()
+      }
+    },
+    [loggedIn, refreshUnread],
+  )
+
   // アクセス解析：画面遷移ごとに記録する（編集者自身の閲覧は数えない）。参照元は最初の1回だけ送る
   const firstView = useRef(true)
   useEffect(() => {
@@ -134,8 +175,10 @@ export default function App() {
       setToc,
       pendingComments,
       refreshPendingComments,
+      unread,
+      markTimelineSeen,
     }),
-    [me, editing, site, pages, reloadPages, snippets, reloadSnippets, patchPage, toc, pendingComments, refreshPendingComments],
+    [me, editing, site, pages, reloadPages, snippets, reloadSnippets, patchPage, toc, pendingComments, refreshPendingComments, unread, markTimelineSeen],
   )
 
   // トップはルートの先頭ページへ

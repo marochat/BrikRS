@@ -5,6 +5,8 @@ import SiteLogo from '../SiteLogo'
 
 /** アップロード前の画像の縮小：長い辺の上限（px）。0 は縮小しない */
 const IMAGE_SIZES = [0, 1280, 1600, 1920, 2560, 3840]
+/** 最近の更新の「タイムラインの新着」で数える日数。0 は欄を出さない */
+const ACTIVITY_DAYS = [0, 1, 3, 7, 14, 30]
 
 const TAGLINES: { value: SiteTagline; label: string }[] = [
   { value: 'none', label: '無し' },
@@ -153,6 +155,32 @@ export default function SitePanel() {
             </select>
             <span className="form-text">
               長い辺がこれより大きい写真（JPEG・PNG・WebP）は、ブラウザで縮小してから送ります。転送量と保存する容量が減り、撮影位置などの Exif も残りません。GIF（動く画像）はそのまま送ります。ファイルの大きさの上限（10MB）は縮小した後の大きさで判定します。
+            </span>
+          </label>
+          {saveRow}
+        </div>
+      </div>
+      <div className="card shadow-sm">
+        <div className="card-header brand-font">最近の更新</div>
+        <div className="card-body vstack gap-3">
+          <label className="form-label mb-0">
+            タイムラインの新着を数える日数
+            <select
+              className="form-select mt-1"
+              style={{ maxWidth: '16rem' }}
+              value={form.timeline_activity_days}
+              onChange={(e) => change({ timeline_activity_days: e.target.value })}
+            >
+              {[...new Set([...ACTIVITY_DAYS, Number(form.timeline_activity_days) || 0])]
+                .sort((a, b) => a - b)
+                .map((n) => (
+                  <option key={n} value={String(n)}>
+                    {n ? `${n} 日` : '出さない'}
+                  </option>
+                ))}
+            </select>
+            <span className="form-text">
+              「最近の更新」の先頭に、この日数の間のタイムラインの投稿・返信の数を、タイムラインごとに出します。サイドバーの「新着 N」（前に開いたあとの数）は、この設定に関係なく出ます。
             </span>
           </label>
           {saveRow}

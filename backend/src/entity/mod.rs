@@ -13,6 +13,7 @@ pub mod session;
 pub mod site_setting;
 pub mod upload;
 pub mod user;
+pub mod timeline_read;
 pub mod user_avatar;
 pub mod user_group;
 pub mod user_group_member;

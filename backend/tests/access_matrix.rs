@@ -511,6 +511,81 @@ async fn build_tree(w: &World) -> Fixtures {
     fx
 }
 
+// ---------- タイムラインの新着（サイドバーの「新着 N」） ----------
+
+/// タイムライン tl の新着の数（無ければ 0）
+async fn unread_of(c: &Client, path: &str, tl: i32) -> i64 {
+    let (_, v) = c.get(path).await;
+    v.as_array()
+        .and_then(|a| a.iter().find(|t| t["id"] == json!(tl)))
+        .map_or(0, |t| t["count"].as_i64().unwrap_or(-1))
+}
+
+async fn check_unread(w: &World, fx: &Fixtures, rep: &mut Report) {
+    let tl = fx.id("tl");
+    // 見える・下書きでない投稿と、その下の見える・下書きでない返信（自分の投稿は除く）
+    let counted = |i: usize, r: Role| {
+        if !fx.in_timeline(i) || (r != Role::Guest && fx.0[i].creator == r) {
+            return false;
+        }
+        let mut cur = Some(i);
+        while let Some(j) = cur {
+            if fx.0[j].layout == "timeline" {
+                return true;
+            }
+            if fx.0[j].vis == Vis::Draft || !fx.visible(j, r) {
+                return false;
+            }
+            cur = fx.0[j].parent;
+        }
+        false
+    };
+    for r in ROLES {
+        let c = w.c(r);
+        let want = (0..fx.0.len()).filter(|&i| counted(i, r)).count() as i64;
+        rep.eq(format!("{r:?} 新着（開く前）"), unread_of(c, "/api/timelines/unread", tl).await, want);
+        if r == Role::Guest {
+            // ゲストは開いた時刻を送る（localStorage の分）。サーバーには残せない
+            let later = chrono::Utc::now().timestamp() + 60;
+            let path = format!("/api/timelines/unread?seen={tl}:{later}");
+            rep.eq(format!("{r:?} 新着（開いた時刻を送る）"), unread_of(c, &path, tl).await, 0);
+            let (st, _) = c.req(Method::PUT, &format!("/api/pages/{tl}/seen"), None).await;
+            rep.eq(format!("{r:?} 開いた時刻を残す"), st, 401);
+            continue;
+        }
+        let (st, _) = c.req(Method::PUT, &format!("/api/pages/{tl}/seen"), None).await;
+        rep.eq(format!("{r:?} 開いた時刻を残す"), st, 204);
+        rep.eq(format!("{r:?} 新着（開いたあと）"), unread_of(c, "/api/timelines/unread", tl).await, 0);
+        let (st, _) = c.req(Method::PUT, &format!("/api/pages/{}/seen", fx.id("pub")), None).await;
+        rep.eq(format!("{r:?} 開いた時刻（タイムラインでない）"), st, 400);
+        let (st, _) = c.req(Method::PUT, &format!("/api/pages/{}/seen", fx.id("grp")), None).await;
+        rep.eq(format!("{r:?} 開いた時刻（グループのページ）"), st, if fx.visible(fx.idx("grp"), r) { 400 } else { 404 });
+    }
+    // 開いたあとの投稿は数える（時刻は秒の単位で残るので、1秒あける）。自分の投稿は数えない
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let new_post = w.create(Role::Owner, "unread_new", Vis::Public, Some(tl), "page", World::content("mkunreadx", None)).await;
+    for r in [Role::Outsider, Role::Insider, Role::Owner, Role::Admin] {
+        let want = if r == Role::Owner { 0 } else { 1 };
+        rep.eq(format!("{r:?} 新着（開いたあとの投稿）"), unread_of(w.c(r), "/api/timelines/unread", tl).await, want);
+    }
+    // 最近の更新の「タイムラインの新着」の日数（管理 › サイト）。0 は欄を出さない
+    let admin = w.c(Role::Admin);
+    let (_, mut site) = admin.get("/api/site").await;
+    let (_, before) = w.c(Role::Guest).get("/api/recent/timelines").await;
+    rep.eq("新着の欄（既定の7日）".into(), before.as_array().is_some_and(|a| !a.is_empty()), true);
+    site["timeline_activity_days"] = json!("91");
+    let (st, _) = admin.req(Method::PUT, "/api/site", Some(site.clone())).await;
+    rep.eq("新着の日数（範囲外）".into(), st, 400);
+    site["timeline_activity_days"] = json!("0");
+    admin.ok(Method::PUT, "/api/site", site.clone()).await;
+    let (_, off) = w.c(Role::Guest).get("/api/recent/timelines").await;
+    rep.eq("新着の欄（0 は出さない）".into(), off, json!([]));
+    site["timeline_activity_days"] = json!("7");
+    admin.ok(Method::PUT, "/api/site", site).await;
+    // あとの確認に影響しないように、ゴミ箱へ
+    w.c(Role::Owner).ok(Method::DELETE, &format!("/api/pages/{new_post}"), json!(null)).await;
+}
+
 // ---------- 読み取り ----------
 
 async fn check_reads(w: &World, fx: &Fixtures, rep: &mut Report) {
@@ -1777,6 +1852,8 @@ async fn access_matrix() {
     let w = setup(&srv.base).await;
     let fx = build_tree(&w).await;
     let mut rep = Report::default();
+    // 新着は、check_reads が子ページを作る前に（作ったページで数が変わる）
+    check_unread(&w, &fx, &mut rep).await;
     check_reads(&w, &fx, &mut rep).await;
     check_tokens(&env, &w, &fx, &mut rep).await;
     check_writes(&w, &mut rep).await;

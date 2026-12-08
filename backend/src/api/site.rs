@@ -26,6 +26,8 @@ const TAGLINES: &[&str] = &["none", "powered", "custom"];
 const SWITCHES: &[&str] = &["off", "on"];
 /// アップロード前に縮小する画像の長い辺の上限（px）。0 は縮小しない
 const IMAGE_MAX_PX_RANGE: std::ops::RangeInclusive<u32> = 320..=10000;
+/// 最近の更新の「タイムラインの新着」で数える日数。0 は欄を出さない
+const TIMELINE_ACTIVITY_DAYS_MAX: u32 = 90;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,6 +45,8 @@ pub struct SiteSettings {
     pub image_max_px: String,
     /// sitemap.xml にタイムラインの投稿・返信を入れるか。off / on（既定）
     pub sitemap_posts: String,
+    /// 最近の更新の「タイムラインの新着」で数える日数（"0" は欄を出さない）
+    pub timeline_activity_days: String,
 }
 
 pub type SharedSite = Arc<RwLock<SiteSettings>>;
@@ -62,6 +66,7 @@ impl Default for SiteSettings {
             comment_captcha: "on".into(),
             image_max_px: "0".into(),
             sitemap_posts: "on".into(),
+            timeline_activity_days: "7".into(),
         }
     }
 }
@@ -81,6 +86,11 @@ impl SiteSettings {
 
     pub fn sitemap_posts_on(&self) -> bool {
         self.sitemap_posts == "on"
+    }
+
+    /// 最近の更新の「タイムラインの新着」で数える日数（0 は欄を出さない）
+    pub fn timeline_activity_days(&self) -> i64 {
+        self.timeline_activity_days.parse::<u32>().map_or(7, |n| n.min(TIMELINE_ACTIVITY_DAYS_MAX)).into()
     }
 
     /// フィールド名 → 値。DB の行と1対1
@@ -137,7 +147,13 @@ pub async fn update(
         comment_captcha: req.comment_captcha,
         image_max_px: req.image_max_px.trim().to_string(),
         sitemap_posts: req.sitemap_posts,
+        timeline_activity_days: req.timeline_activity_days.trim().to_string(),
     };
+    if !s.timeline_activity_days.parse::<u32>().is_ok_and(|n| n <= TIMELINE_ACTIVITY_DAYS_MAX) {
+        return Err(AppError::BadRequest(format!(
+            "タイムラインの新着の日数は 0（出さない）〜{TIMELINE_ACTIVITY_DAYS_MAX} にしてください"
+        )));
+    }
     match s.image_max_px.parse::<u32>() {
         Ok(0) => {}
         Ok(n) if IMAGE_MAX_PX_RANGE.contains(&n) => {}
@@ -204,7 +220,17 @@ mod tests {
         let names: Vec<_> = s.to_map().keys().cloned().collect();
         assert_eq!(
             names,
-            ["comment_captcha", "guest_comments", "image_max_px", "reactions", "sitemap_posts", "tagline", "tagline_text", "title"]
+            [
+                "comment_captcha",
+                "guest_comments",
+                "image_max_px",
+                "reactions",
+                "sitemap_posts",
+                "tagline",
+                "tagline_text",
+                "timeline_activity_days",
+                "title"
+            ]
         );
         assert!(!s.guest_comments_on() && !s.reactions_on() && s.comment_captcha_on());
     }

@@ -2047,6 +2047,13 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
   line-height: 18px;
 }
 
+/* タイムラインの新着（前に開いたあとの投稿・返信） */
+.tree-badge-new {
+  background: var(--bs-danger);
+  color: #fff;
+  font-weight: 700;
+}
+
 /* ---------- 下書きのお知らせ・タイムライン ---------- */
 .draft-notice {
   margin: 0 54px 16px;

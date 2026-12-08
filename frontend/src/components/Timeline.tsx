@@ -28,7 +28,7 @@ const monthFromUrl = () => {
 
 /** タイムライン表示：子ページを投稿として新しい順に並べ、その下に返信の木を出す。月別アーカイブで絞り込める */
 export default function Timeline({ pageId }: { pageId: number }) {
-  const { editing } = useApp()
+  const { editing, markTimelineSeen } = useApp()
   const [month, setMonth] = useState<string | null>(monthFromUrl)
   const [archive, setArchive] = useState<ArchiveMonth[]>([])
   /** 投稿欄から投稿したもの（新しい順。一覧の先頭に足す） */
@@ -45,6 +45,11 @@ export default function Timeline({ pageId }: { pageId: number }) {
   useEffect(() => {
     loadArchive()
   }, [loadArchive])
+
+  // 開いたら新着を消す（サイドバーの「新着 N」）
+  useEffect(() => {
+    markTimelineSeen(pageId)
+  }, [markTimelineSeen, pageId])
 
   // 選んだ月は URL に残す（共有・再読み込みでも同じ月を開く）
   const changeMonth = (m: string | null) => {

@@ -96,6 +96,8 @@ export type SiteSettings = {
   image_max_px: string
   /** sitemap.xml にタイムラインの投稿・返信を入れる */
   sitemap_posts: Switch
+  /** 最近の更新の「タイムラインの新着」で数える日数（'0' は欄を出さない） */
+  timeline_activity_days: string
 }
 export type SiteTagline = 'none' | 'powered' | 'custom'
 export type Switch = 'off' | 'on'
@@ -109,6 +111,7 @@ export const DEFAULT_SITE: SiteSettings = {
   comment_captcha: 'on',
   image_max_px: '0',
   sitemap_posts: 'on',
+  timeline_activity_days: '7',
 }
 
 /** リアクションの種類（サーバーの interactions::KINDS と同じ並び） */
@@ -538,8 +541,13 @@ export const api = {
   archive: (id: number) =>
     request<ArchiveMonth[]>('GET', `/pages/${id}/archive?tz=${-new Date().getTimezoneOffset()}`),
   recent: () => request<RecentItem[]>('GET', '/recent'),
-  /** タイムラインごとの、最近7日の投稿・返信の数 */
+  /** タイムラインごとの、最近 N 日（サイト設定）の投稿・返信の数 */
   timelineActivity: () => request<TimelineActivity[]>('GET', '/recent/timelines'),
+  /** タイムラインごとの新着の数（前に開いたあと。0 のものは返らない）。seen はゲストだけ（localStorage の開いた時刻） */
+  timelineUnread: (seen = '') =>
+    request<{ id: number; count: number }[]>('GET', `/timelines/unread${seen ? `?seen=${encodeURIComponent(seen)}` : ''}`),
+  /** タイムラインを開いたことを残す（ログインしているときだけ） */
+  markTimelineSeen: (id: number) => request<void>('PUT', `/pages/${id}/seen`),
 
   /** リアクションを付ける / 外す。返り値の items にはこの投稿の分だけが入る */
   addReaction: (id: number, kind: ReactionKind) => request<Interactions>('PUT', `/pages/${id}/reactions/${kind}`),

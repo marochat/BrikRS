@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { api, type RecentItem, type TimelineActivity } from '../api'
-import { displayTitle } from '../AppContext'
+import { displayTitle, useApp } from '../AppContext'
 import { navigate, pagePath } from '../router'
 import { ago } from '../time'
 
 export default function RecentPage() {
+  const { unread, site } = useApp()
   const [items, setItems] = useState<RecentItem[] | null>(null)
   const [timelines, setTimelines] = useState<TimelineActivity[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -27,7 +28,7 @@ export default function RecentPage() {
       {error && <p className="error">{error}</p>}
       {timelines.length > 0 && (
         <section className="timeline-activity">
-          <h2 className="timeline-activity-head">タイムラインの新着（7日間）</h2>
+          <h2 className="timeline-activity-head">タイムラインの新着（{site.timeline_activity_days}日間）</h2>
           <ul className="list-group shadow-sm recent-list">
             {timelines.map((t) => (
               <li key={t.id} className="list-group-item">
@@ -40,6 +41,11 @@ export default function RecentPage() {
                   {displayTitle(t.title)}
                 </a>
                 <span className="timeline-activity-counts">
+                  {!!unread[t.id] && (
+                    <span className="badge rounded-pill text-bg-danger" title="前に開いたあとの新しい投稿・返信">
+                      新着 {unread[t.id]}
+                    </span>
+                  )}
                   {t.posts > 0 && <span className="badge rounded-pill text-bg-primary">投稿 {t.posts}</span>}
                   {t.replies > 0 && <span className="badge rounded-pill text-bg-info">返信 {t.replies}</span>}
                 </span>

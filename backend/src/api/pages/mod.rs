@@ -5,6 +5,7 @@
 //! - settings：ページの設定
 //! - database：データベースページの行
 //! - timeline：タイムライン・スレッド・月別アーカイブ
+//! - activity：タイムラインの新着（最近の更新の欄・サイドバーの「新着 N」）
 //! - tree：移動・ゴミ箱へ移す
 
 use std::collections::{HashMap, HashSet};
@@ -33,12 +34,14 @@ use crate::{
     plaintext, refs, sanitize,
 };
 
+mod activity;
 mod database;
 mod edit;
 mod settings;
 mod timeline;
 mod tree;
 
+pub use activity::{mark_seen, timeline_activity, timeline_unread};
 pub use database::rows;
 pub(crate) use edit::replace_links;
 pub use edit::{CreateReq, PagePatch, apply_patch, backfill_index, create, create_page, update, update_page};
@@ -404,91 +407,6 @@ pub async fn recent_items(db: &DatabaseConnection, acc: &Access) -> AppResult<Ve
             v
         })
         .collect())
-}
-
-/// 最近の更新の「タイムラインの新着」で数える期間（日）
-pub const TIMELINE_ACTIVITY_DAYS: i64 = 7;
-
-#[derive(FromQueryResult)]
-struct NewPage {
-    id: i32,
-    created_at: DateTime<Utc>,
-    created_by: Option<i32>,
-}
-
-#[derive(Default)]
-struct Activity {
-    posts: u32,
-    replies: u32,
-    latest: Option<(DateTime<Utc>, Option<i32>)>,
-}
-
-pub async fn timeline_activity(
-    State(st): State<AppState>,
-    MaybeUser(cu): MaybeUser,
-) -> AppResult<Json<Vec<Value>>> {
-    let acc = Access::load(&st.db, cu.as_ref()).await?;
-    Ok(Json(timeline_activity_items(&st.db, &acc).await?))
-}
-
-/// タイムラインごとの、最近 TIMELINE_ACTIVITY_DAYS 日の投稿・返信の数（見えるものだけ。新しい動きの順）
-///
-/// 投稿日時（created_at）で数える。編集では増えない。予約投稿は公開日時が created_at になる（scheduled.rs）。
-/// 下書きの投稿・返信と、下書きの投稿の下の返信は数えない（新着として知らせるものではない）
-pub async fn timeline_activity_items(db: &DatabaseConnection, acc: &Access) -> AppResult<Vec<Value>> {
-    let since = Utc::now() - Duration::days(TIMELINE_ACTIVITY_DAYS);
-    let rows = page::Entity::find()
-        .select_only()
-        .columns([page::Column::Id, page::Column::CreatedAt, page::Column::CreatedBy])
-        .filter(page::Column::DeletedAt.is_null())
-        .filter(page::Column::IsDraft.eq(false))
-        .filter(page::Column::CreatedAt.gte(since))
-        .into_model::<NewPage>()
-        .all(db)
-        .await?;
-    let mut by_tl: HashMap<i32, Activity> = HashMap::new();
-    for r in rows {
-        if !acc.can_see(r.id) {
-            continue;
-        }
-        let Some((tl, chain)) = thread_position(acc.all(), r.id) else {
-            continue;
-        };
-        if chain.iter().any(|c| acc.summary(*c).is_some_and(|p| p.is_draft)) {
-            continue;
-        }
-        let a = by_tl.entry(tl).or_default();
-        if chain.is_empty() {
-            a.posts += 1;
-        } else {
-            a.replies += 1;
-        }
-        if a.latest.is_none_or(|(t, _)| r.created_at > t) {
-            a.latest = Some((r.created_at, r.created_by));
-        }
-    }
-    let names = user_names(db, by_tl.values().map(|a| a.latest.and_then(|(_, u)| u))).await?;
-    let mut items: Vec<(DateTime<Utc>, Value)> = by_tl
-        .into_iter()
-        .filter_map(|(tl, a)| {
-            let p = acc.summary(tl)?;
-            let (at, by) = a.latest?;
-            Some((
-                at,
-                json!({
-                    "id": tl,
-                    "title": p.title,
-                    "icon": p.icon,
-                    "posts": a.posts,
-                    "replies": a.replies,
-                    "latest_at": at,
-                    "latest_by": by.and_then(|i| names.get(&i).cloned()),
-                }),
-            ))
-        })
-        .collect();
-    items.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    Ok(items.into_iter().map(|(_, v)| v).collect())
 }
 
 /// 本文の冒頭（一覧・フィード・OGP の説明文用）
