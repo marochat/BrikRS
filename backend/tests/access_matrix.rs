@@ -553,8 +553,11 @@ async fn check_unread(w: &World, fx: &Fixtures, rep: &mut Report) {
             rep.eq(format!("{r:?} 開いた時刻を残す"), st, 401);
             continue;
         }
-        let (st, _) = c.req(Method::PUT, &format!("/api/pages/{tl}/seen"), None).await;
-        rep.eq(format!("{r:?} 開いた時刻を残す"), st, 204);
+        let (st, v) = c.req(Method::PUT, &format!("/api/pages/{tl}/seen"), None).await;
+        rep.eq(format!("{r:?} 開いた時刻を残す"), st, 200);
+        rep.eq(format!("{r:?} 前に開いた時刻（初めて）"), v["previous"].clone(), Value::Null);
+        let (_, v) = c.req(Method::PUT, &format!("/api/pages/{tl}/seen"), None).await;
+        rep.eq(format!("{r:?} 前に開いた時刻（2回目）"), v["previous"].is_string(), true);
         rep.eq(format!("{r:?} 新着（開いたあと）"), unread_of(c, "/api/timelines/unread", tl).await, 0);
         let (st, _) = c.req(Method::PUT, &format!("/api/pages/{}/seen", fx.id("pub")), None).await;
         rep.eq(format!("{r:?} 開いた時刻（タイムラインでない）"), st, 400);

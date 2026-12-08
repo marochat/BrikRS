@@ -546,8 +546,8 @@ export const api = {
   /** タイムラインごとの新着の数（前に開いたあと。0 のものは返らない）。seen はゲストだけ（localStorage の開いた時刻） */
   timelineUnread: (seen = '') =>
     request<{ id: number; count: number }[]>('GET', `/timelines/unread${seen ? `?seen=${encodeURIComponent(seen)}` : ''}`),
-  /** タイムラインを開いたことを残す（ログインしているときだけ） */
-  markTimelineSeen: (id: number) => request<void>('PUT', `/pages/${id}/seen`),
+  /** タイムラインを開いたことを残す（ログインしているときだけ）。前に開いた時刻（初めてなら null）が返る */
+  markTimelineSeen: (id: number) => request<{ previous: string | null }>('PUT', `/pages/${id}/seen`),
 
   /** リアクションを付ける / 外す。返り値の items にはこの投稿の分だけが入る */
   addReaction: (id: number, kind: ReactionKind) => request<Interactions>('PUT', `/pages/${id}/reactions/${kind}`),

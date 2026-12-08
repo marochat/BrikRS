@@ -27,8 +27,8 @@ export type AppState = {
   refreshPendingComments: () => void
   /** タイムラインごとの新着の数（前に開いたあとの投稿・返信。自分の投稿は除く）。サイドバーと最近の更新のバッジ */
   unread: Record<number, number>
-  /** タイムラインを開いた（新着を 0 にして、開いた時刻を残す） */
-  markTimelineSeen: (id: number) => void
+  /** タイムラインを開いた（新着を 0 にして、開いた時刻を残す）。前に開いた時刻（ISO 文字列、初めて・失敗なら null）を返す */
+  markTimelineSeen: (id: number) => Promise<string | null>
   /** タイトル・アイコンの変更をツリーへ即時反映する */
   patchPage: (id: number, patch: Partial<PageSummary>) => void
 }

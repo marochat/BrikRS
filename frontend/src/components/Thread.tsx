@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useState, type ReactNode } from 'react'
 import { accessBadge, canManage } from '../access'
 import { api, type PageDetail, type PostNode } from '../api'
 import { useApp } from '../AppContext'
@@ -6,6 +6,7 @@ import { navigate, pagePath } from '../router'
 import { ago } from '../time'
 import BlockView from './BlockView'
 import { scheduleLabel } from '../schedule'
+import { NewSinceContext } from '../seen'
 import { ReactionBar } from './Interactions'
 import Avatar from './Avatar'
 
@@ -36,6 +37,17 @@ function saveCollapse(id: number, open: boolean) {
 }
 
 export const countReplies = (rs: PostNode[]): number => rs.reduce((n, r) => n + 1 + countReplies(r.replies), 0)
+
+/** 「NEW」を付けるか（他の人の、公開済みの投稿・返信で、境目より後のもの） */
+function useIsNew(): (p: PageDetail) => boolean {
+  const since = useContext(NewSinceContext)
+  const { me } = useApp()
+  return (p) =>
+    since !== null && !p.is_draft && p.created_by_id !== (me?.id ?? null) && Date.parse(p.created_at) > since
+}
+
+const countNew = (rs: PostNode[], isNew: (p: PageDetail) => boolean): number =>
+  rs.reduce((n, r) => n + (isNew(r) ? 1 : 0) + countNew(r.replies, isNew), 0)
 
 /** 投稿・返信を、その下の返信ごとゴミ箱へ移す。確認で取り消したら false */
 export async function trashPost(p: PostNode, what: '投稿' | '返信'): Promise<boolean> {
@@ -119,9 +131,15 @@ export function PostHead({
   children?: ReactNode
   lockInChildren?: boolean
 }) {
+  const isNew = useIsNew()
   return (
     <header className="timeline-post-head">
       {lead}
+      {isNew(p) && (
+        <span className="badge text-bg-danger timeline-new" title="前に開いたあとの投稿">
+          NEW
+        </span>
+      )}
       {/* 作成者が無い投稿（初期データ、削除されたユーザー）は名前を出さない */}
       {p.created_by && (
         <span className="timeline-author">
@@ -196,7 +214,10 @@ function Replies({
   const { editing, reloadPages } = useApp()
   const [composing, setComposing] = useState(false)
   const total = countReplies(replies)
-  const [open, setOpen] = useState(() => alwaysOpen || (loadCollapse()[id] ?? total <= OPEN_MAX_REPLIES))
+  const isNew = useIsNew()
+  const fresh = countNew(replies, isNew)
+  // 新しい返信があれば、畳んであっても最初は開く
+  const [open, setOpen] = useState(() => alwaysOpen || fresh > 0 || (loadCollapse()[id] ?? total <= OPEN_MAX_REPLIES))
 
   const toggle = () => {
     saveCollapse(id, !open)
@@ -224,6 +245,11 @@ function Replies({
           <button type="button" className="btn btn-sm btn-link text-decoration-none p-0" aria-expanded={open} onClick={toggle}>
             {open ? '▾' : '▸'} 返信 {total}件
           </button>
+        )}
+        {fresh > 0 && (
+          <span className="badge rounded-pill text-bg-danger" title="前に開いたあとの返信">
+            新しい返信 {fresh}件
+          </span>
         )}
         {editing && !composing && (
           <button type="button" className="btn btn-sm btn-link text-decoration-none p-0" onClick={() => setComposing(true)}>

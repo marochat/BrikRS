@@ -177,16 +177,22 @@ pub async fn timeline_unread(
 }
 
 /// タイムラインを開いた（今の時刻を、開いた時刻として残す）。見えないページは 404、タイムラインでなければ 400
+///
+/// 返すのは前に開いた時刻（初めてなら null）：`{ "previous": "…" }`。画面はこれより後の投稿・返信に「NEW」を付ける
 pub async fn mark_seen(
     State(st): State<AppState>,
     AuthUser(cu): AuthUser,
     Path(id): Path<i32>,
-) -> AppResult<axum::http::StatusCode> {
+) -> AppResult<Json<Value>> {
     let acc = Access::load(&st.db, Some(&cu)).await?;
     acc.ensure_visible(id)?;
     if acc.summary(id).is_none_or(|p| p.layout != "timeline") {
         return Err(AppError::BadRequest("タイムラインではありません".into()));
     }
+    let previous = timeline_read::Entity::find_by_id((cu.user.id, id))
+        .one(&st.db)
+        .await?
+        .map(|r| r.seen_at);
     timeline_read::Entity::insert(timeline_read::ActiveModel {
         user_id: Set(cu.user.id),
         page_id: Set(id),
@@ -199,7 +205,7 @@ pub async fn mark_seen(
     )
     .exec(&st.db)
     .await?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
+    Ok(Json(json!({ "previous": previous })))
 }
 
 #[cfg(test)]

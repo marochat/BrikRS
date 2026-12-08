@@ -102,19 +102,20 @@ export default function App() {
     if (ready) refreshUnread()
   }, [ready, refreshUnread, path])
   const markTimelineSeen = useCallback(
-    (id: number) => {
+    async (id: number): Promise<string | null> => {
       setUnread((u) => (u[id] ? { ...u, [id]: 0 } : u))
-      if (loggedIn) {
-        seenPending.current.add(id)
-        api
-          .markTimelineSeen(id)
-          .catch(() => {})
-          .finally(() => {
-            seenPending.current.delete(id)
-            refreshUnread()
-          })
-      } else {
-        markSeenLocally(id)
+      if (!loggedIn) {
+        const prev = markSeenLocally(id)
+        refreshUnread()
+        return prev
+      }
+      seenPending.current.add(id)
+      try {
+        return (await api.markTimelineSeen(id)).previous
+      } catch {
+        return null
+      } finally {
+        seenPending.current.delete(id)
         refreshUnread()
       }
     },

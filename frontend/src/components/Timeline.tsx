@@ -6,6 +6,7 @@ import BlockView from './BlockView'
 import { InteractionsContext, useInteractionsStore } from '../interactions'
 import { GuestComments, ReactionBar } from './Interactions'
 import Thread, { LockButton, PostHead, TrashButton, trashPost } from './Thread'
+import { NewSinceContext, newSince } from '../seen'
 
 // 投稿欄は BlockNote を使うので、編集者にだけ後から読み込む
 const QuickPost = lazy(() => import('./Editor').then((m) => ({ default: m.QuickPost })))
@@ -46,9 +47,17 @@ export default function Timeline({ pageId }: { pageId: number }) {
     loadArchive()
   }, [loadArchive])
 
+  /**
+   * 「NEW」を付ける境目（ミリ秒）。開いた時刻を残すときに返る、前に開いた時刻から決める。決まるまで一覧は出さない
+   * （新しい返信のある木を最初から開いておくため）。開発時の StrictMode で2回呼ばれても、早い方（本当の前回）を使う
+   */
+  const [since, setSince] = useState<number | null>(null)
   // 開いたら新着を消す（サイドバーの「新着 N」）
   useEffect(() => {
-    markTimelineSeen(pageId)
+    markTimelineSeen(pageId).then((prev) => {
+      const v = newSince(prev)
+      setSince((s) => (s === null ? v : Math.min(s, v)))
+    })
   }, [markTimelineSeen, pageId])
 
   // 選んだ月は URL に残す（共有・再読み込みでも同じ月を開く）
@@ -108,7 +117,11 @@ export default function Timeline({ pageId }: { pageId: number }) {
           )}
         </div>
       )}
-      <PostList key={month ?? ''} pageId={pageId} month={month} posted={posted} />
+      {since !== null && (
+        <NewSinceContext.Provider value={since}>
+          <PostList key={month ?? ''} pageId={pageId} month={month} posted={posted} />
+        </NewSinceContext.Provider>
+      )}
     </section>
   )
 }
