@@ -88,6 +88,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/comments/count", get(comments::admin_count))
         .route("/admin/comments/bulk", post(comments::bulk))
         .route("/recent", get(pages::recent))
+        .route("/recent/timelines", get(pages::timeline_activity))
         .route("/pageview", post(monitor::pageview))
         .route("/admin/access", get(monitor::access_summary))
         .route("/admin/logins", get(monitor::login_summary))

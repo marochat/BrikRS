@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react'
-import { api, type RecentItem } from '../api'
+import { api, type RecentItem, type TimelineActivity } from '../api'
 import { displayTitle } from '../AppContext'
 import { navigate, pagePath } from '../router'
 import { ago } from '../time'
 
 export default function RecentPage() {
   const [items, setItems] = useState<RecentItem[] | null>(null)
+  const [timelines, setTimelines] = useState<TimelineActivity[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     document.title = '最近の更新'
     api.recent().then(setItems).catch((e) => setError(e.message))
+    // 新着の知らせは添え物なので、失敗しても一覧の表示は止めない
+    api.timelineActivity().then(setTimelines).catch(() => {})
   }, [])
 
   return (
@@ -22,6 +25,33 @@ export default function RecentPage() {
         </a>
       </div>
       {error && <p className="error">{error}</p>}
+      {timelines.length > 0 && (
+        <section className="timeline-activity">
+          <h2 className="timeline-activity-head">タイムラインの新着（7日間）</h2>
+          <ul className="list-group shadow-sm recent-list">
+            {timelines.map((t) => (
+              <li key={t.id} className="list-group-item">
+                <a
+                  className="recent-title"
+                  href={pagePath(t.id)}
+                  onClick={(e) => (e.preventDefault(), navigate(pagePath(t.id)))}
+                >
+                  <span className="tree-icon">{t.icon || '📄'}</span>
+                  {displayTitle(t.title)}
+                </a>
+                <span className="timeline-activity-counts">
+                  {t.posts > 0 && <span className="badge rounded-pill text-bg-primary">投稿 {t.posts}</span>}
+                  {t.replies > 0 && <span className="badge rounded-pill text-bg-info">返信 {t.replies}</span>}
+                </span>
+                <span className="recent-meta" title={new Date(t.latest_at).toLocaleString('ja-JP')}>
+                  最新 {ago(t.latest_at)}
+                  {t.latest_by && ` · ${t.latest_by}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {items?.length === 0 && <p className="muted">まだページがありません</p>}
       {!!items?.length && (
         <ul className="list-group shadow-sm recent-list">

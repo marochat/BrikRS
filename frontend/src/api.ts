@@ -194,6 +194,17 @@ export type RecentItem = {
   snippet: string
 }
 
+/** 最近の更新の「タイムラインの新着」：タイムラインごとの、最近の投稿・返信の数 */
+export type TimelineActivity = {
+  id: number
+  title: string
+  icon: string
+  posts: number
+  replies: number
+  latest_at: string
+  latest_by: string | null
+}
+
 export type PageDetail = {
   id: number
   parent_id: number | null
@@ -527,6 +538,8 @@ export const api = {
   archive: (id: number) =>
     request<ArchiveMonth[]>('GET', `/pages/${id}/archive?tz=${-new Date().getTimezoneOffset()}`),
   recent: () => request<RecentItem[]>('GET', '/recent'),
+  /** タイムラインごとの、最近7日の投稿・返信の数 */
+  timelineActivity: () => request<TimelineActivity[]>('GET', '/recent/timelines'),
 
   /** リアクションを付ける / 外す。返り値の items にはこの投稿の分だけが入る */
   addReaction: (id: number, kind: ReactionKind) => request<Interactions>('PUT', `/pages/${id}/reactions/${kind}`),

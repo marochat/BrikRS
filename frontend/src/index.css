@@ -2017,6 +2017,20 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
   white-space: nowrap;
 }
 
+/* タイムラインの新着（投稿にはタイトルが無いので、タイムラインごとの数で知らせる） */
+.timeline-activity-head {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.timeline-activity-counts {
+  display: flex;
+  gap: 4px;
+  font-size: 13px;
+}
+
 /* ---------- 下書き・タイムライン（ツリーの印） ---------- */
 .tree-title.draft {
   color: var(--muted);

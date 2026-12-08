@@ -532,6 +532,30 @@ async fn check_reads(w: &World, fx: &Fixtures, rep: &mut Report) {
         let posts = ids_in(&posts);
         let (_, rows) = c.get(&format!("/api/pages/{}/rows", fx.id("db"))).await;
         let rows = ids_in(&rows);
+        // タイムラインの新着：見える・下書きでない投稿と、その下の見える・下書きでない返信の数
+        let (_, activity) = c.get("/api/recent/timelines").await;
+        let counts = activity
+            .as_array()
+            .and_then(|a| a.iter().find(|t| t["id"] == json!(fx.id("tl"))))
+            .map(|t| (t["posts"].as_i64().unwrap_or(-1), t["replies"].as_i64().unwrap_or(-1)));
+        let new_in_tl = |i: usize| {
+            let mut cur = Some(i);
+            while let Some(j) = cur {
+                if fx.0[j].layout == "timeline" {
+                    return true;
+                }
+                if fx.0[j].vis == Vis::Draft || trashed.contains(&j) || !fx.visible(j, r) {
+                    return false;
+                }
+                cur = fx.0[j].parent;
+            }
+            false
+        };
+        let want_posts = (0..fx.0.len()).filter(|&i| fx.is_top_post(i) && new_in_tl(i)).count() as i64;
+        let want_replies =
+            (0..fx.0.len()).filter(|&i| fx.in_timeline(i) && !fx.is_top_post(i) && new_in_tl(i)).count() as i64;
+        let want = (want_posts + want_replies > 0).then_some((want_posts, want_replies));
+        rep.eq(format!("{r:?} タイムラインの新着"), counts, want);
 
         for (i, f) in fx.0.iter().enumerate() {
             let v = fx.visible(i, r);
