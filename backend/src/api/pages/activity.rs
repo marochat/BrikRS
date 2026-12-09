@@ -11,9 +11,9 @@ use crate::entity::timeline_read;
 use sea_orm::sea_query::OnConflict;
 
 /// 一度も開いていないタイムラインの「新着」は、この日数の分を数える
-const UNSEEN_DAYS: i64 = 7;
+pub(super) const UNSEEN_DAYS: i64 = 7;
 /// 「新着」をさかのぼる上限（日）。長く開いていなくても、これより古い投稿は数えない
-const UNREAD_MAX_DAYS: i64 = 30;
+pub(super) const UNREAD_MAX_DAYS: i64 = 30;
 /// ゲストが送れる、開いた時刻の数の上限
 const MAX_GUEST_SEEN: usize = 500;
 
@@ -126,7 +126,7 @@ pub struct UnreadQuery {
 }
 
 /// ゲストの seen を読む（読めない項目は捨てる）
-fn parse_guest_seen(s: &str) -> HashMap<i32, DateTime<Utc>> {
+pub(super) fn parse_guest_seen(s: &str) -> HashMap<i32, DateTime<Utc>> {
     s.split(',')
         .filter_map(|kv| {
             let (k, v) = kv.split_once(':')?;
@@ -176,7 +176,8 @@ pub async fn timeline_unread(
     Ok(Json(items.into_iter().map(|(id, count)| json!({ "id": id, "count": count })).collect()))
 }
 
-/// タイムラインを開いた（今の時刻を、開いた時刻として残す）。見えないページは 404、タイムラインでなければ 400
+/// タイムライン・掲示板・掲示板のスレッドを開いた（今の時刻を、開いた時刻として残す）。見えないページは 404、それ以外は 400。
+/// スレッドの開いた時刻は、掲示板の一覧の「未読 N」とスレッドの中の「NEW」に使う
 ///
 /// 返すのは前に開いた時刻（初めてなら null）：`{ "previous": "…" }`。画面はこれより後の投稿・返信に「NEW」を付ける
 pub async fn mark_seen(
@@ -186,8 +187,9 @@ pub async fn mark_seen(
 ) -> AppResult<Json<Value>> {
     let acc = Access::load(&st.db, Some(&cu)).await?;
     acc.ensure_visible(id)?;
-    if acc.summary(id).is_none_or(|p| !has_posts(&p.layout)) {
-        return Err(AppError::BadRequest("タイムライン・掲示板ではありません".into()));
+    let is_thread = |p: &PageSummary| p.parent_id.and_then(|b| acc.summary(b)).is_some_and(|b| b.layout == "board");
+    if acc.summary(id).is_none_or(|p| !has_posts(&p.layout) && !is_thread(p)) {
+        return Err(AppError::BadRequest("タイムライン・掲示板・掲示板のスレッドではありません".into()));
     }
     let previous = timeline_read::Entity::find_by_id((cu.user.id, id))
         .one(&st.db)

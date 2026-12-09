@@ -382,6 +382,7 @@ mod tests {
             layout: "page".into(),
             is_template: false,
             is_locked: false,
+            owner_edit_only: false,
         }
     }
 

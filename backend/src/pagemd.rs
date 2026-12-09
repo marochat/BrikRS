@@ -231,6 +231,7 @@ mod tests {
             allow_guest_comments: false,
             allow_reactions: false,
             is_locked: false,
+            owner_edit_only: false,
             publish_at: None,
         }
     }

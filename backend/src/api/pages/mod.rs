@@ -69,6 +69,8 @@ pub struct PageSummary {
     pub is_template: bool,
     /// ロック（作った人と管理者以外は閲覧だけ。誰も移動・ゴミ箱にできない）
     pub is_locked: bool,
+    /// 掲示板の設定：配下の投稿を編集・移動・ゴミ箱にできるのは、書いた人と管理者だけ
+    pub owner_edit_only: bool,
 }
 
 pub const LAYOUTS: &[&str] = &["page", "timeline", "board", "database"];
@@ -80,7 +82,7 @@ pub fn has_posts(layout: &str) -> bool {
 }
 const RECENT_LIMIT: u64 = 30;
 
-const SUMMARY_COLUMNS: [page::Column; 11] = [
+const SUMMARY_COLUMNS: [page::Column; 12] = [
     page::Column::Id,
     page::Column::ParentId,
     page::Column::Title,
@@ -92,6 +94,7 @@ const SUMMARY_COLUMNS: [page::Column; 11] = [
     page::Column::Layout,
     page::Column::IsTemplate,
     page::Column::IsLocked,
+    page::Column::OwnerEditOnly,
 ];
 
 /// ゴミ箱に入っていないページの一覧（公開範囲は見ない。サーバー内部・CLI 用）
@@ -232,6 +235,8 @@ pub struct PageDetail {
     is_locked: bool,
     /// 予約投稿の公開日時（予約中だけ。is_draft も true）
     publish_at: Option<DateTime<Utc>>,
+    /// 掲示板の設定：配下の投稿を編集・移動・ゴミ箱にできるのは、書いた人と管理者だけ
+    owner_edit_only: bool,
 }
 
 pub async fn detail(db: &impl ConnectionTrait, p: page::Model) -> AppResult<PageDetail> {
@@ -293,17 +298,57 @@ fn detail_with(p: page::Model, names: &HashMap<i32, UserCard>, group_ids: Vec<i3
         allow_reactions: p.allow_reactions,
         is_locked: p.is_locked,
         publish_at: p.publish_at,
+        owner_edit_only: p.owner_edit_only,
     }
 }
 
-/// ロック中のページは、作った人と管理者しか編集できない（本文・タイトル・設定・版の復元）
-pub fn ensure_editable(v: &Viewer, p: &page::Model) -> AppResult<()> {
+/// id が「書いた人だけが編集できる」掲示板（owner_edit_only）の配下の投稿（スレッド・返信）か。掲示板そのものは含まない
+pub fn in_owner_only_board(all: &[PageSummary], id: i32) -> bool {
+    let by_id: HashMap<i32, &PageSummary> = all.iter().map(|p| (p.id, p)).collect();
+    let mut cur = by_id.get(&id).and_then(|p| p.parent_id);
+    let mut steps = 0;
+    while let Some(c) = cur {
+        let Some(p) = by_id.get(&c) else { return false };
+        if p.layout == "board" && p.owner_edit_only {
+            return true;
+        }
+        // 循環していたら諦める（move_page で防いでいるが念のため）
+        steps += 1;
+        if steps > all.len() {
+            return false;
+        }
+        cur = p.parent_id;
+    }
+    false
+}
+
+/// 掲示板の配下の、他の人の投稿を扱えないとき（書いた人と管理者以外）のエラー。what は「編集」「移動」など
+pub fn ensure_post_owner(acc: &Access, id: i32, created_by: Option<i32>, what: &str) -> AppResult<()> {
+    check_post_owner(&acc.viewer, acc.all(), id, created_by, what)
+}
+
+fn check_post_owner(v: &Viewer, all: &[PageSummary], id: i32, created_by: Option<i32>, what: &str) -> AppResult<()> {
+    if !v.can_manage(created_by) && in_owner_only_board(all, id) {
+        return Err(AppError::BadRequest(format!(
+            "この掲示板の投稿を{what}できるのは、書いた人と管理者だけです"
+        )));
+    }
+    Ok(())
+}
+
+/// ロック中のページと、「書いた人だけが編集できる」掲示板の配下の投稿は、作った人と管理者しか編集できない
+/// （本文・タイトル・設定・版の復元）
+pub fn ensure_editable(acc: &Access, p: &page::Model) -> AppResult<()> {
+    check_editable(&acc.viewer, acc.all(), p)
+}
+
+fn check_editable(v: &Viewer, all: &[PageSummary], p: &page::Model) -> AppResult<()> {
     if p.is_locked && !v.can_manage(p.created_by) {
         return Err(AppError::BadRequest(
             "このページはロックされています。編集できるのは、ページを作った人と管理者だけです".into(),
         ));
     }
-    Ok(())
+    check_post_owner(v, all, p.id, p.created_by, "編集")
 }
 
 /// ゴミ箱に入っていないページを取得（入っていれば 404）
@@ -460,6 +505,7 @@ mod tests {
             layout: layout.into(),
             is_template: false,
             is_locked: false,
+            owner_edit_only: false,
         }
     }
 
@@ -492,15 +538,34 @@ mod tests {
             allow_guest_comments: false,
             allow_reactions: false,
             is_locked: false,
+            owner_edit_only: false,
             publish_at: None,
         };
         let owner = Viewer::User { id: 10, is_admin: false, groups: HashSet::new() };
         let other = Viewer::User { id: 11, is_admin: false, groups: HashSet::new() };
         let admin = Viewer::User { id: 12, is_admin: true, groups: HashSet::new() };
-        assert!(ensure_editable(&other, &p).is_ok());
+        assert!(check_editable(&other, &[], &p).is_ok());
         p.is_locked = true;
-        assert!(ensure_editable(&owner, &p).is_ok());
-        assert!(ensure_editable(&admin, &p).is_ok());
-        assert!(ensure_editable(&other, &p).is_err());
+        assert!(check_editable(&owner, &[], &p).is_ok());
+        assert!(check_editable(&admin, &[], &p).is_ok());
+        assert!(check_editable(&other, &[], &p).is_err());
+
+        // 「書いた人だけが編集できる」掲示板（5）の配下：スレッド 1 とその返信 2。掲示板そのものは対象外
+        p.is_locked = false;
+        let mut board = summary(5, None, "board");
+        board.owner_edit_only = true;
+        let all = vec![board, summary(1, Some(5), "page"), summary(2, Some(1), "page")];
+        assert!(check_editable(&other, &all, &p).is_err());
+        assert!(check_editable(&owner, &all, &p).is_ok());
+        assert!(check_editable(&admin, &all, &p).is_ok());
+        assert!(in_owner_only_board(&all, 2));
+        assert!(!in_owner_only_board(&all, 5));
+        // 設定を外した掲示板・タイムラインでは誰でも
+        let mut all = all;
+        all[0].owner_edit_only = false;
+        assert!(check_editable(&other, &all, &p).is_ok());
+        all[0].layout = "timeline".into();
+        all[0].owner_edit_only = true;
+        assert!(!in_owner_only_board(&all, 1));
     }
 }

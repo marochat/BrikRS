@@ -12,7 +12,7 @@ import PageMenu, { type PageSettings } from './PageMenu'
 import AccessDialog from './AccessDialog'
 import { ScheduleControl } from './Schedule'
 import { scheduleLabel } from '../schedule'
-import { accessLabel, canManage, lockedForMe, useGroups } from '../access'
+import { accessLabel, canManage, lockedForMe, othersPostForMe, useGroups } from '../access'
 import Timeline from './Timeline'
 import Board from './Board'
 import BoardThread from './BoardThread'
@@ -72,8 +72,9 @@ export default function PageView({ id }: { id: number }) {
   // 版を復元したときに BlockNote を作り直すためのキー
   const [editorKey, setEditorKey] = useState(0)
   // 編集モードのときだけ編集できる（閲覧モードはログインしていないときと同じ見た目。下書きは見える）。
-  // ロック中のページは、作った人と管理者のほかは閲覧だけ
-  const locked = !!page && lockedForMe(me, page)
+  // ロック中のページと、「書いた人だけが編集」の掲示板の他の人の投稿は、作った人と管理者のほかは閲覧だけ
+  const othersPost = !!page && othersPostForMe(pages, me, page)
+  const locked = !!page && (lockedForMe(me, page) || othersPost)
   const editable = editing && !locked
   /** 「Markdown をコピー」の結果の知らせ（数秒で消す） */
   const [copyNote, setCopyNote] = useState<string | null>(null)
@@ -374,6 +375,7 @@ export default function PageView({ id }: { id: number }) {
             allow_guest_comments: p.allow_guest_comments,
             allow_reactions: p.allow_reactions,
             is_locked: p.is_locked,
+            owner_edit_only: p.owner_edit_only,
           }
         : cur,
     )
@@ -383,6 +385,7 @@ export default function PageView({ id }: { id: number }) {
       layout: p.layout,
       is_template: p.is_template,
       is_locked: p.is_locked,
+      owner_edit_only: p.owner_edit_only,
     })
   }
 
@@ -496,6 +499,7 @@ export default function PageView({ id }: { id: number }) {
                   allowGuestComments={page.allow_guest_comments}
                   allowReactions={page.allow_reactions}
                   isLocked={page.is_locked}
+                  ownerEditOnly={page.owner_edit_only}
                   canEdit={!locked}
                   onSettings={changeSettings}
                   onTrash={remove}
@@ -552,6 +556,11 @@ export default function PageView({ id }: { id: number }) {
             {locked
               ? '編集できるのは、ページを作った人と管理者だけです（子ページの追加や返信はできます）。'
               : '作った人と管理者のほかは閲覧だけです。移動・ゴミ箱へ移すには、「…」メニューからロックを外してください。'}
+          </div>
+        )}
+        {me && othersPost && (
+          <div className="alert alert-secondary py-2 small draft-notice">
+            <strong>✍ 書いた人だけが編集</strong>：この掲示板の投稿を編集・移動・ゴミ箱へ移せるのは、書いた人と管理者だけです（返信はできます）。
           </div>
         )}
         {me && (page.is_draft || page.visibility !== 'public' || restrictedAncestor) && (

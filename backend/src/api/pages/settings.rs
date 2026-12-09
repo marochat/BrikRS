@@ -21,6 +21,8 @@ pub struct SettingsReq {
     allow_reactions: Option<bool>,
     /// ロックは、作った人と管理者だけが掛け外しできる
     is_locked: Option<bool>,
+    /// 掲示板の設定「投稿は書いた人と管理者だけが編集できる」。ロックと同じく、作った人と管理者だけが変えられる
+    owner_edit_only: Option<bool>,
     /// 予約投稿の日時：日時なら予約（下書きにして、その日時に公開）、null なら予約の取り消し（下書きのまま）。
     /// 省略すると変えない。is_draft を変えると予約は取り消される（false なら今すぐ公開）
     #[serde(default, deserialize_with = "present")]
@@ -56,7 +58,17 @@ pub async fn update_settings(
             "ロックを掛けたり外したりできるのは、ページを作った人と管理者だけです".into(),
         ));
     }
-    ensure_editable(v, &p)?;
+    if let Some(on) = req.owner_edit_only {
+        if !v.can_manage(p.created_by) {
+            return Err(AppError::BadRequest(
+                "「投稿は書いた人だけが編集」を変えられるのは、掲示板を作った人と管理者だけです".into(),
+            ));
+        }
+        if on && req.layout.as_deref().unwrap_or(&p.layout) != "board" {
+            return Err(AppError::BadRequest("「投稿は書いた人だけが編集」は掲示板のページの設定です".into()));
+        }
+    }
+    ensure_editable(&acc, &p)?;
     // 公開範囲とグループは組で置き換える（片方だけなら、もう片方は今の値）
     let new_access = match (&req.visibility, &req.group_ids) {
         (None, None) => None,
@@ -130,6 +142,9 @@ pub async fn update_settings(
     }
     if let Some(l) = req.is_locked {
         am.is_locked = Set(l);
+    }
+    if let Some(o) = req.owner_edit_only {
+        am.owner_edit_only = Set(o);
     }
     if let Some(s) = req.db_schema {
         am.db_schema = Set(Some(s.to_string()));

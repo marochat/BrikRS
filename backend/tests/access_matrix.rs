@@ -1961,6 +1961,90 @@ async fn check_board(w: &World, rep: &mut Report) {
     rep.eq("タイムライン → 掲示板".into(), thread_ids(&v).1.into_iter().collect::<HashSet<_>>(), [t_old, t_new].into());
 }
 
+/// 掲示板のスレッドごとの未読（6-3）
+async fn check_board_unread(w: &World, rep: &mut Report) {
+    let bd = w.create(Role::Admin, "未読の掲示板", Vis::Public, None, "board", json!([])).await;
+    let body = |m: &str| World::content(m, None);
+    let t = w.create(Role::Owner, "未読のスレッド", Vis::Public, Some(bd), "page", body("u1")).await;
+    let r1 = w.create(Role::Outsider, "", Vis::Public, Some(t), "page", body("u2")).await;
+    let item = |v: &Value| thread_in(v, t);
+    let unread_of = |r: Role| async move {
+        let (_, v) = w.c(r).get(&format!("/api/pages/{bd}/threads")).await;
+        let it = item(&v);
+        (it["unread"].as_i64(), it["is_new"].as_bool())
+    };
+    // 開く前：alice（スレッドを立てた人）は bob の返信1件、bob は自分の返信を数えないので 0 で、alice のスレッドは新しい
+    rep.eq("掲示板の未読 立てた人（開く前）".into(), unread_of(Role::Owner).await, (Some(1), Some(false)));
+    rep.eq("掲示板の未読 返信した人（開く前）".into(), unread_of(Role::Outsider).await, (Some(0), Some(true)));
+    rep.eq("掲示板の未読 ゲスト（開く前）".into(), unread_of(Role::Guest).await, (Some(1), Some(true)));
+    // スレッドを開く（開いた時刻を残す）と消える
+    let (st, v) = w.c(Role::Owner).req(Method::PUT, &format!("/api/pages/{t}/seen"), None).await;
+    rep.eq("掲示板の未読 スレッドを開く".into(), (st, v["previous"].clone()), (200, Value::Null));
+    rep.eq("掲示板の未読 立てた人（開いたあと）".into(), unread_of(Role::Owner).await, (Some(0), Some(false)));
+    // 開いたあとの返信は数える（時刻は秒の単位で残るので、1秒あける）
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    w.create(Role::Outsider, "", Vis::Public, Some(r1), "page", body("u3")).await;
+    rep.eq("掲示板の未読 開いたあとの返信".into(), unread_of(Role::Owner).await, (Some(1), Some(false)));
+    rep.eq("掲示板の未読 開いていない人は2件".into(), unread_of(Role::Insider).await, (Some(2), Some(true)));
+    // ゲストは開いた時刻を送る
+    let later = chrono::Utc::now().timestamp() + 60;
+    let (_, v) = w.c(Role::Guest).get(&format!("/api/pages/{bd}/threads?seen={t}:{later}")).await;
+    rep.eq("掲示板の未読 ゲスト（開いた時刻を送る）".into(), (item(&v)["unread"].as_i64(), item(&v)["is_new"].as_bool()), (Some(0), Some(false)));
+    // 開いた時刻を残せるのは、タイムライン・掲示板・掲示板のスレッドだけ（返信は 400）
+    let (st, _) = w.c(Role::Owner).req(Method::PUT, &format!("/api/pages/{r1}/seen"), None).await;
+    rep.eq("掲示板の未読 返信は開いた時刻を残さない".into(), st, 400);
+}
+
+/// 本文の編集の状態コード
+async fn edit_status(c: &Client, id: i32) -> u16 {
+    c.req(Method::PUT, &format!("/api/pages/{id}"), Some(json!({ "content": World::content("x", None) }))).await.0
+}
+
+/// 掲示板の「投稿は書いた人だけが編集」（6-4）
+async fn check_board_owner_only(w: &World, rep: &mut Report) {
+    let (owner, outsider, admin) = (w.c(Role::Owner), w.c(Role::Outsider), w.c(Role::Admin));
+    let bd = w.create(Role::Admin, "書いた人だけの掲示板", Vis::Public, None, "board", json!([])).await;
+    let body = |m: &str| World::content(m, None);
+    // 設定を変えられるのは、掲示板を作った人と管理者だけ。掲示板でないページには付けられない
+    let (st, _) = outsider.req(Method::PUT, &format!("/api/pages/{bd}/settings"), Some(json!({ "owner_edit_only": true }))).await;
+    rep.eq("書いた人だけ 設定（作っていない人）".into(), st, 400);
+    let plain = w.create(Role::Owner, "ふつうのページ（書いた人だけ）", Vis::Public, None, "page", json!([])).await;
+    let (st, _) = owner.req(Method::PUT, &format!("/api/pages/{plain}/settings"), Some(json!({ "owner_edit_only": true }))).await;
+    rep.eq("書いた人だけ 設定（掲示板でない）".into(), st, 400);
+    let v = admin.ok(Method::PUT, &format!("/api/pages/{bd}/settings"), json!({ "owner_edit_only": true })).await;
+    rep.eq("書いた人だけ 設定".into(), v["owner_edit_only"].as_bool(), Some(true));
+
+    let t = w.create(Role::Owner, "alice のスレッド", Vis::Public, Some(bd), "page", body("o1")).await;
+    let r = w.create(Role::Outsider, "", Vis::Public, Some(t), "page", body("o2")).await;
+
+    // 他の人の投稿：編集・設定・版の復元・移動・ゴミ箱は断る。返信は書ける
+    rep.eq("書いた人だけ 他人のスレッドの編集".into(), edit_status(outsider, t).await, 400);
+    let (st, _) = outsider.req(Method::PUT, &format!("/api/pages/{t}/settings"), Some(json!({ "is_pinned": true }))).await;
+    rep.eq("書いた人だけ 他人のスレッドの設定".into(), st, 400);
+    let rev = w.latest_revision(t).await;
+    let (st, _) = outsider.req(Method::POST, &format!("/api/revisions/{rev}/restore"), None).await;
+    rep.eq("書いた人だけ 他人のスレッドの版の復元".into(), st, 400);
+    let (st, _) = outsider.req(Method::PUT, &format!("/api/pages/{t}/move"), Some(json!({ "parent_id": null }))).await;
+    rep.eq("書いた人だけ 他人のスレッドの移動".into(), st, 400);
+    let (st, _) = outsider.req(Method::DELETE, &format!("/api/pages/{t}"), None).await;
+    rep.eq("書いた人だけ 他人のスレッドをゴミ箱へ".into(), st, 400);
+    rep.eq("書いた人だけ 他人の返信の編集".into(), edit_status(owner, r).await, 400);
+    let (st, _) = outsider.req(Method::POST, "/api/pages", Some(json!({ "parent_id": t, "content": body("o3") }))).await;
+    rep.eq("書いた人だけ 返信は書ける".into(), st, 200);
+    // 自分の投稿と、管理者は扱える
+    rep.eq("書いた人だけ 自分のスレッドの編集".into(), edit_status(owner, t).await, 200);
+    rep.eq("書いた人だけ 自分の返信の編集".into(), edit_status(outsider, r).await, 200);
+    rep.eq("書いた人だけ 管理者の編集".into(), edit_status(admin, r).await, 200);
+    // API トークン（/api/v1/）も同じ判定
+    let (_, tok) = make_token(w, Role::Outsider, "write").await;
+    let tc = Client::token(&w.base, &tok);
+    let (st, _) = tc.req(Method::DELETE, &format!("/api/v1/pages/{t}"), None).await;
+    rep.eq("書いた人だけ API トークンで他人のスレッドをゴミ箱へ".into(), st, 400);
+    // 設定を外すと、今までどおり誰でも
+    admin.ok(Method::PUT, &format!("/api/pages/{bd}/settings"), json!({ "owner_edit_only": false })).await;
+    rep.eq("書いた人だけ 外したあと".into(), edit_status(outsider, t).await, 200);
+}
+
 #[tokio::test]
 #[ignore = "MariaDB が要る（cargo test --test access_matrix -- --ignored）"]
 async fn access_matrix() {
@@ -2000,6 +2084,8 @@ async fn access_matrix() {
     check_scheduled(&w, &mut rep).await;
     // 掲示板は最後に（スレッドを作るので、ほかの確認の数に影響しないように）
     check_board(&w, &mut rep).await;
+    check_board_unread(&w, &mut rep).await;
+    check_board_owner_only(&w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

@@ -53,6 +53,23 @@ const NO_GROUPS: Group[] = []
 export const canManage = (me: User | null, createdById: number | null) =>
   !!me && (me.is_admin || (createdById !== null && createdById === me.id))
 
+/** id が「書いた人だけが編集」の掲示板の配下の投稿（スレッド・返信）か（掲示板そのものは含まない） */
+export function inOwnerOnlyBoard(pages: PageSummary[], id: number): boolean {
+  const byId = new Map(pages.map((p) => [p.id, p]))
+  let cur = byId.get(id)?.parent_id ?? null
+  for (let i = 0; cur !== null && i <= pages.length; i++) {
+    const p = byId.get(cur)
+    if (!p) return false
+    if (p.layout === 'board' && p.owner_edit_only) return true
+    cur = p.parent_id
+  }
+  return false
+}
+
+/** 「書いた人だけが編集」の掲示板の、他の人の投稿か（編集・移動・ゴミ箱ができない） */
+export const othersPostForMe = (pages: PageSummary[], me: User | null, p: { id: number; created_by_id: number | null }) =>
+  inOwnerOnlyBoard(pages, p.id) && !canManage(me, p.created_by_id)
+
 /** ロック中のページを自分が編集できないか（ロックを無視できるのは、作った人と管理者） */
 export const lockedForMe = (me: User | null, p: { is_locked: boolean; created_by_id: number | null }) =>
   p.is_locked && !canManage(me, p.created_by_id)

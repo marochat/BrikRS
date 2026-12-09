@@ -58,6 +58,7 @@ pub async fn move_checked(
     }
     let all = acc.all();
     let Some(me) = acc.summary(id) else { return Err(AppError::NotFound) };
+    ensure_post_owner(acc, id, me.created_by, "移動")?;
     // 祖先の下書き・公開範囲の制限が変わる移動は、見える人が増える（外へ出す）か、減る（他の人の
     // ページを自分の下書きの下へ入れると、作った人も見られなくなる）。それを決められるのは作った人と管理者。
     // 同じ制限の中での付け替え（同じグループのページの下どうし）は誰でもできる
@@ -139,6 +140,8 @@ pub async fn delete(
 pub async fn trash_checked(db: &DatabaseConnection, acc: &Access, id: i32) -> AppResult<usize> {
     let user_id = acc.viewer.user_id().ok_or(AppError::Unauthorized)?;
     acc.ensure_visible(id)?;
+    // 「書いた人だけが編集できる」掲示板の投稿は、書いた人と管理者だけ（下の返信は一緒に移る）
+    ensure_post_owner(acc, id, acc.summary(id).and_then(|p| p.created_by), "ゴミ箱へ移")?;
     // 見えないページ（他の人の下書きなど）まで一緒にゴミ箱へ入れてしまわないように
     let pairs: Vec<(i32, Option<i32>)> = acc.all().iter().map(|p| (p.id, p.parent_id)).collect();
     if subtree_levels(&pairs, id).into_iter().flatten().any(|i| acc.hidden().contains(&i)) {

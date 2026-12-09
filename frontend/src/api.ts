@@ -30,6 +30,8 @@ export type PageSummary = {
   is_template: boolean
   /** ロック（作った人と管理者以外は閲覧だけ。誰も移動・ゴミ箱にできない） */
   is_locked: boolean
+  /** 掲示板の設定：配下の投稿を編集・移動・ゴミ箱にできるのは、書いた人と管理者だけ */
+  owner_edit_only: boolean
 }
 
 /** 公開範囲：誰でも / ログインしている人 / 選んだグループの人（と管理者） */
@@ -247,6 +249,8 @@ export type PageDetail = {
   is_locked: boolean
   /** 予約投稿の公開日時（予約中だけ。is_draft も true） */
   publish_at: string | null
+  /** 掲示板の設定：配下の投稿を編集・移動・ゴミ箱にできるのは、書いた人と管理者だけ */
+  owner_edit_only: boolean
 }
 
 /** タイムラインの投稿・返信と、その下の返信の木（返信は新しい順） */
@@ -262,6 +266,10 @@ export type ThreadSummary = {
   created_at: string
   created_by: { name: string; avatar: string | null } | null
   replies: number
+  /** 前に開いたあとの、他の人の返信の数（一度も開いていなければ最近7日） */
+  unread: number
+  /** 他の人の、前に開いたあと（一度も開いていなければ最近7日）に立ったスレッド */
+  is_new: boolean
   last_activity_at: string
   last_by: { name: string; avatar: string | null } | null
   is_pinned: boolean
@@ -537,6 +545,7 @@ export const api = {
       allow_guest_comments?: boolean
       allow_reactions?: boolean
       is_locked?: boolean
+      owner_edit_only?: boolean
       /** 予約投稿の日時（ISO）。null で予約の取り消し（下書きのまま）。is_draft を送ると予約は取り消される */
       publish_at?: string | null
     },
@@ -563,11 +572,16 @@ export const api = {
    * 掲示板のスレッドを最後の動きの新しい順に（20件ずつ）。before は前に受け取った最後のスレッド。
    * 最初の読み込みではピン留めを pinned で別に返す
    */
-  threads: (id: number, before?: ThreadSummary) =>
-    request<ThreadList>(
-      'GET',
-      `/pages/${id}/threads${before ? `?before_at=${encodeURIComponent(before.last_activity_at)}&before_id=${before.id}` : ''}`,
-    ),
+  threads: (id: number, before?: ThreadSummary, seen = '') => {
+    const q = new URLSearchParams()
+    if (before) {
+      q.set('before_at', before.last_activity_at)
+      q.set('before_id', String(before.id))
+    }
+    // ゲストだけ：スレッドを開いた時刻（ブラウザに残した分）
+    if (seen) q.set('seen', seen)
+    return request<ThreadList>('GET', `/pages/${id}/threads${q.size ? `?${q}` : ''}`)
+  },
   /** すべての掲示板のスレッド（ピン留めも区別せず、最後の動きの順） */
   allThreads: (before?: ThreadSummary) =>
     request<ThreadList>(

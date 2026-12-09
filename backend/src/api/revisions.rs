@@ -101,7 +101,7 @@ pub async fn restore(
     // 行ロックを取った後に、同じトランザクションで判定する
     let acc = Access::load(&txn, Some(&cu)).await?;
     acc.ensure_visible(r.page_id)?;
-    pages::ensure_editable(&acc.viewer, &p)?;
+    pages::ensure_editable(&acc, &p)?;
     let patch = PagePatch {
         title: Some(r.title),
         icon: Some(r.icon),

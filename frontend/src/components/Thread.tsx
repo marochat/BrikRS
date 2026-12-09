@@ -1,5 +1,5 @@
 import { lazy, Suspense, useContext, useState, type ReactNode } from 'react'
-import { accessBadge, canManage } from '../access'
+import { accessBadge, canManage, othersPostForMe } from '../access'
 import { api, type PageDetail, type PostNode } from '../api'
 import { useApp } from '../AppContext'
 import { navigate, pagePath } from '../router'
@@ -211,7 +211,7 @@ function Replies({
   depth: number
   alwaysOpen?: boolean
 }) {
-  const { editing, reloadPages } = useApp()
+  const { me, pages, editing, reloadPages } = useApp()
   const [composing, setComposing] = useState(false)
   const total = countReplies(replies)
   const isNew = useIsNew()
@@ -277,7 +277,7 @@ function Replies({
                   p={r}
                   onChange={(l) => update((rs) => rs.map((x) => (x.id === r.id ? { ...x, is_locked: l } : x)))}
                 />
-                {editing && !r.is_locked && <TrashButton onClick={() => remove(r)} />}
+                {editing && !r.is_locked && !othersPostForMe(pages, me, r) && <TrashButton onClick={() => remove(r)} />}
               </PostHead>
               <BlockView blocks={r.content} />
               <ReactionBar id={r.id} />

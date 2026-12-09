@@ -8,6 +8,7 @@ export type PageSettings = {
   allow_guest_comments?: boolean
   allow_reactions?: boolean
   is_locked?: boolean
+  owner_edit_only?: boolean
   /** 予約投稿の日時（ISO）。null で取り消し */
   publish_at?: string | null
 }
@@ -24,6 +25,8 @@ type Props = {
   allowReactions: boolean
   /** ロック中（ゴミ箱へ移せない。外せるのは canManageAccess の人） */
   isLocked: boolean
+  /** 掲示板の「投稿は書いた人だけが編集」 */
+  ownerEditOnly: boolean
   /** false なら表示形式などの設定も変えられない（ロック中で、作った人・管理者でないとき） */
   canEdit: boolean
   onSettings: (s: PageSettings) => void
@@ -49,6 +52,7 @@ export default function PageMenu({
   allowGuestComments,
   allowReactions,
   isLocked,
+  ownerEditOnly,
   canEdit,
   onSettings,
   onTrash,
@@ -129,6 +133,29 @@ export default function PageMenu({
             </button>
           </li>
         ))}
+        {layout === 'board' && (
+          <>
+            <li>
+              <hr className="dropdown-divider" />
+            </li>
+            <li>
+              <h6 className="dropdown-header">掲示板</h6>
+            </li>
+            <li>
+              <button
+                className={`dropdown-item${ownerEditOnly ? ' active' : ''}`}
+                onClick={pick(() => onSettings({ owner_edit_only: !ownerEditOnly }))}
+                disabled={!canManageAccess}
+                title={canManageAccess ? undefined : '変えられるのは、掲示板を作った人と管理者だけです'}
+              >
+                {ownerEditOnly ? '✓ ' : ''}✍ 投稿は書いた人だけが編集
+                <div className="small text-body-secondary">
+                  スレッド・返信の編集・移動・ゴミ箱は、書いた人と管理者だけ（返信は誰でも）
+                </div>
+              </button>
+            </li>
+          </>
+        )}
         {hasPosts(layout) && (
           <>
             <li>
@@ -186,8 +213,14 @@ export default function PageMenu({
           <button
             className="dropdown-item text-danger"
             onClick={pick(onTrash)}
-            disabled={isLocked}
-            title={isLocked ? 'ロック中のページはゴミ箱へ移せません。先にロックを外してください' : undefined}
+            disabled={isLocked || !canEdit}
+            title={
+              isLocked
+                ? 'ロック中のページはゴミ箱へ移せません。先にロックを外してください'
+                : !canEdit
+                  ? 'ゴミ箱へ移せるのは、書いた人と管理者だけです'
+                  : undefined
+            }
           >
             ゴミ箱へ
           </button>

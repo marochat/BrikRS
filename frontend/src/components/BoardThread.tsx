@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { othersPostForMe } from '../access'
 import { api, type PageDetail, type PostNode } from '../api'
 import { useApp } from '../AppContext'
+import { NewSinceContext, newSince } from '../seen'
 import { flattenReplies, quoteBlocks, replyAnchor, type FlatReply } from '../boardThread'
 import BlockView from './BlockView'
 import { ReactionBar } from './Interactions'
@@ -29,8 +31,17 @@ function scrollToReply(id: number) {
  * 返信への返信には「>> 番号」を付け、押すとその返信へ移る。各返信から「返信」「引用して返信」ができる
  */
 export default function BoardThread({ id, replies: initial }: { id: number; replies: PostNode[] }) {
-  const { editing, reloadPages } = useApp()
+  const { me, pages, editing, reloadPages, markTimelineSeen } = useApp()
   const [replies, setReplies] = useState(initial)
+  /** 「NEW」を付ける境目（前にこのスレッドを開いた時刻から）。開いた時刻を残して、掲示板の一覧の「未読」を消す */
+  const [since, setSince] = useState<number | null>(null)
+  useEffect(() => {
+    markTimelineSeen(id).then((prev) => {
+      const v = newSince(prev)
+      // 開発時の StrictMode で2回呼ばれても、早い方（本当の前回）を使う
+      setSince((s) => (s === null ? v : Math.min(s, v)))
+    })
+  }, [markTimelineSeen, id])
   const [target, setTarget] = useState<Target | null>(null)
   const flat = useMemo(() => flattenReplies(replies), [replies])
 
@@ -81,73 +92,75 @@ export default function BoardThread({ id, replies: initial }: { id: number; repl
   )
 
   return (
-    <div className="board-thread-replies">
-      {flat.length > 0 && (
-        <ol className="board-replies">
-          {flat.map((r) => (
-            <li key={r.id} id={anchorOf(r.id)} className="board-reply">
-              <PostHead
-                p={r}
-                lead={<span className="board-reply-seq">{r.seq}</span>}
-                lockInChildren
-              >
-                {r.replyTo !== null && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-link text-decoration-none p-0 board-reply-to"
-                    title={`${r.replyTo} への返信`}
-                    onClick={() => {
-                      const parent = flat[r.replyTo! - 1]
-                      if (parent) scrollToReply(parent.id)
-                    }}
-                  >
-                    &gt;&gt; {r.replyTo}
-                  </button>
+    <NewSinceContext.Provider value={since}>
+      <div className="board-thread-replies">
+        {flat.length > 0 && (
+          <ol className="board-replies">
+            {flat.map((r) => (
+              <li key={r.id} id={anchorOf(r.id)} className="board-reply">
+                <PostHead
+                  p={r}
+                  lead={<span className="board-reply-seq">{r.seq}</span>}
+                  lockInChildren
+                >
+                  {r.replyTo !== null && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-link text-decoration-none p-0 board-reply-to"
+                      title={`${r.replyTo} への返信`}
+                      onClick={() => {
+                        const parent = flat[r.replyTo! - 1]
+                        if (parent) scrollToReply(parent.id)
+                      }}
+                    >
+                      &gt;&gt; {r.replyTo}
+                    </button>
+                  )}
+                  <span className="ms-auto" />
+                  <LockButton p={r} onChange={(l) => setLocked(r.id, l)} />
+                  {editing && !r.is_locked && !othersPostForMe(pages, me, r) && <TrashButton onClick={() => remove(r)} />}
+                </PostHead>
+                <BlockView blocks={r.content} />
+                <ReactionBar id={r.id} />
+                {editing && (
+                  <div className="thread-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-link text-decoration-none p-0"
+                      onClick={() => setTarget({ to: r, quote: false })}
+                    >
+                      💬 返信
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-link text-decoration-none p-0"
+                      onClick={() => setTarget({ to: r, quote: true })}
+                    >
+                      ❝ 引用して返信
+                    </button>
+                  </div>
                 )}
-                <span className="ms-auto" />
-                <LockButton p={r} onChange={(l) => setLocked(r.id, l)} />
-                {editing && !r.is_locked && <TrashButton onClick={() => remove(r)} />}
-              </PostHead>
-              <BlockView blocks={r.content} />
-              <ReactionBar id={r.id} />
-              {editing && (
-                <div className="thread-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-link text-decoration-none p-0"
-                    onClick={() => setTarget({ to: r, quote: false })}
-                  >
-                    💬 返信
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-link text-decoration-none p-0"
-                    onClick={() => setTarget({ to: r, quote: true })}
-                  >
-                    ❝ 引用して返信
-                  </button>
-                </div>
-              )}
-              {target?.to?.id === r.id && composer(target)}
-            </li>
+                {target?.to?.id === r.id && composer(target)}
+              </li>
+            ))}
+          </ol>
+        )}
+        {flat.length === 0 && !editing && <p className="muted small">まだ返信はありません</p>}
+        {editing &&
+          (target && target.to === null ? (
+            composer(target)
+          ) : (
+            <div className="thread-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-link text-decoration-none p-0"
+                onClick={() => setTarget({ to: null, quote: false })}
+              >
+                💬 スレッドに返信する
+              </button>
+            </div>
           ))}
-        </ol>
-      )}
-      {flat.length === 0 && !editing && <p className="muted small">まだ返信はありません</p>}
-      {editing &&
-        (target && target.to === null ? (
-          composer(target)
-        ) : (
-          <div className="thread-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-link text-decoration-none p-0"
-              onClick={() => setTarget({ to: null, quote: false })}
-            >
-              💬 スレッドに返信する
-            </button>
-          </div>
-        ))}
-    </div>
+      </div>
+    </NewSinceContext.Provider>
   )
 }

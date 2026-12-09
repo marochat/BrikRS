@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { accessBadge } from '../access'
 import { api, type ThreadSummary } from '../api'
 import { displayTitle, useApp } from '../AppContext'
+import { seenQuery } from '../seen'
 import { navigate, pagePath } from '../router'
 import { ago } from '../time'
 import Avatar from './Avatar'
@@ -11,7 +12,7 @@ const QuickPost = lazy(() => import('./Editor').then((m) => ({ default: m.QuickP
 
 /** 掲示板：スレッド（子ページ）を、最後の動き（スレッドか、その下の返信の一番新しい投稿）の新しい順に一覧で出す */
 export default function Board({ pageId }: { pageId: number }) {
-  const { editing, markTimelineSeen } = useApp()
+  const { me, editing, markTimelineSeen } = useApp()
   const [composing, setComposing] = useState(false)
   const [pinned, setPinned] = useState<ThreadSummary[]>([])
   const [threads, setThreads] = useState<ThreadSummary[]>([])
@@ -29,7 +30,8 @@ export default function Board({ pageId }: { pageId: number }) {
       setLoading(true)
       setError(null)
       try {
-        const r = await api.threads(pageId, before)
+        // ゲストは、スレッドを開いた時刻をブラウザに残した分から送る（ログイン中はサーバーにある）
+        const r = await api.threads(pageId, before, me ? '' : seenQuery())
         if (!before) setPinned(r.pinned)
         setThreads((ts) => (before ? [...ts, ...r.threads.filter((t) => !ts.some((x) => x.id === t.id))] : r.threads))
         setHasMore(r.has_more)
@@ -40,7 +42,7 @@ export default function Board({ pageId }: { pageId: number }) {
         setLoading(false)
       }
     },
-    [pageId],
+    [pageId, me],
   )
   useEffect(() => {
     load()
@@ -106,6 +108,16 @@ export function ThreadRow({ t, showBoard = false }: { t: ThreadSummary; showBoar
           {t.icon && `${t.icon} `}
           {displayTitle(t.title)}
         </a>
+        {t.is_new && (
+          <span className="badge text-bg-danger" title="前に開いたあとに立ったスレッド">
+            NEW
+          </span>
+        )}
+        {t.unread > 0 && (
+          <span className="badge rounded-pill text-bg-danger" title="前にこのスレッドを開いたあとの返信">
+            未読 {t.unread}
+          </span>
+        )}
         {t.publish_at ? (
           <span className="badge text-bg-warning" title="この日時に公開されます。それまでは作った人と管理者だけが見られます">
             ⏰ 予約

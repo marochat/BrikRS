@@ -50,6 +50,8 @@ pub struct Model {
     pub is_locked: bool,
     /// 予約投稿の公開日時。予約中は is_draft = true で、この時刻を過ぎると下書きを外す（scheduled.rs）
     pub publish_at: Option<DateTimeUtc>,
+    /// 掲示板（layout = "board"）の設定：配下の投稿（スレッド・返信）を編集・移動・ゴミ箱にできるのは、書いた人と管理者だけ
+    pub owner_edit_only: bool,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

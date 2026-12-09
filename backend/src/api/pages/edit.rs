@@ -295,7 +295,7 @@ pub async fn update_page(
     // 行ロックを取った後に、同じトランザクションで判定する
     let acc = Access::for_user(&txn, user, Scope::Live).await?;
     acc.ensure_visible(id)?;
-    ensure_editable(&acc.viewer, &p)?;
+    ensure_editable(&acc, &p)?;
     if base_version.is_some_and(|v| v != p.version) {
         let latest = serde_json::to_value(detail(&txn, p).await?).map_err(anyhow::Error::from)?;
         return Err(AppError::Conflict(latest));
