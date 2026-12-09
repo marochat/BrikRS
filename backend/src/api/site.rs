@@ -47,6 +47,8 @@ pub struct SiteSettings {
     pub sitemap_posts: String,
     /// 最近の更新の「タイムラインの新着」で数える日数（"0" は欄を出さない）
     pub timeline_activity_days: String,
+    /// サイトの形。wiki（既定）/ board（掲示板専用：サイドバーは掲示板の一覧、ナビバーは新着スレッド、ゲストのトップはすべてのスレッド）
+    pub site_mode: String,
 }
 
 pub type SharedSite = Arc<RwLock<SiteSettings>>;
@@ -67,6 +69,7 @@ impl Default for SiteSettings {
             image_max_px: "0".into(),
             sitemap_posts: "on".into(),
             timeline_activity_days: "7".into(),
+            site_mode: "wiki".into(),
         }
     }
 }
@@ -86,6 +89,11 @@ impl SiteSettings {
 
     pub fn sitemap_posts_on(&self) -> bool {
         self.sitemap_posts == "on"
+    }
+
+    /// 掲示板専用のサイトか
+    pub fn board_mode(&self) -> bool {
+        self.site_mode == "board"
     }
 
     /// 最近の更新の「タイムラインの新着」で数える日数（0 は欄を出さない）
@@ -148,7 +156,11 @@ pub async fn update(
         image_max_px: req.image_max_px.trim().to_string(),
         sitemap_posts: req.sitemap_posts,
         timeline_activity_days: req.timeline_activity_days.trim().to_string(),
+        site_mode: req.site_mode,
     };
+    if !matches!(s.site_mode.as_str(), "wiki" | "board") {
+        return Err(AppError::BadRequest("サイトの形は wiki か board にしてください".into()));
+    }
     if !s.timeline_activity_days.parse::<u32>().is_ok_and(|n| n <= TIMELINE_ACTIVITY_DAYS_MAX) {
         return Err(AppError::BadRequest(format!(
             "タイムラインの新着の日数は 0（出さない）〜{TIMELINE_ACTIVITY_DAYS_MAX} にしてください"
@@ -225,6 +237,7 @@ mod tests {
                 "guest_comments",
                 "image_max_px",
                 "reactions",
+                "site_mode",
                 "sitemap_posts",
                 "tagline",
                 "tagline_text",

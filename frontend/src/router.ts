@@ -10,6 +10,7 @@ export type Route =
   | { name: 'account' }
   | { name: 'trash' }
   | { name: 'recent' }
+  | { name: 'threads' }
   | { name: 'oauthAuthorize' }
   | { name: 'notFound' }
 
@@ -22,6 +23,7 @@ export function parseRoute(path: string): Route {
   if (path === '/account') return { name: 'account' }
   if (path === '/trash') return { name: 'trash' }
   if (path === '/recent') return { name: 'recent' }
+  if (path === '/threads') return { name: 'threads' }
   if (path === '/oauth/authorize') return { name: 'oauthAuthorize' }
   return { name: 'notFound' }
 }
@@ -47,6 +49,11 @@ export function navigate(path: string, replace = false) {
 export function useRoute(): Route {
   const path = useSyncExternalStore(subscribe, () => location.pathname)
   return parseRoute(path)
+}
+
+/** URL のクエリ（?…）。同じパスのままクエリだけが変わったときも描き直す */
+export function useSearch(): string {
+  return useSyncExternalStore(subscribe, () => location.search)
 }
 
 export const pagePath = (id: number) => `/p/${id}`

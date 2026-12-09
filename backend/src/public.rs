@@ -355,6 +355,17 @@ pub async fn home(State(st): State<AppState>, jar: CookieJar) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
     if jar.get(SESSION_COOKIE).is_none() {
+        // 掲示板専用のサイトは、すべてのスレッドの一覧へ
+        if api::site::current(&st).board_mode() {
+            return (
+                StatusCode::FOUND,
+                [
+                    (header::LOCATION, HeaderValue::from_static("/threads")),
+                    (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+                ],
+            )
+                .into_response();
+        }
         match first_guest_page(&st).await {
             Ok(Some(id)) => {
                 return (

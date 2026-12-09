@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { safeNext } from './router'
+import { parseRoute, safeNext } from './router'
 
 describe('safeNext', () => {
   const origin = 'https://wiki.example.org'
@@ -15,5 +15,14 @@ describe('safeNext', () => {
       expect(next(raw), raw).toBeNull()
     }
     expect(safeNext(null, origin)).toBeNull()
+  })
+})
+
+describe('parseRoute', () => {
+  it('すべてのスレッド（掲示板）', () => {
+    expect(parseRoute('/threads')).toEqual({ name: 'threads' })
+    expect(parseRoute('/recent')).toEqual({ name: 'recent' })
+    expect(parseRoute('/p/12')).toEqual({ name: 'page', id: 12 })
+    expect(parseRoute('/threads/1')).toEqual({ name: 'notFound' })
   })
 })

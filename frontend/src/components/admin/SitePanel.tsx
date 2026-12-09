@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { api, type SiteSettings, type SiteTagline, type Switch } from '../../api'
+import { api, type SiteMode, type SiteSettings, type SiteTagline, type Switch } from '../../api'
 import { useApp } from '../../AppContext'
 import SiteLogo from '../SiteLogo'
 
@@ -7,6 +7,11 @@ import SiteLogo from '../SiteLogo'
 const IMAGE_SIZES = [0, 1280, 1600, 1920, 2560, 3840]
 /** 最近の更新の「タイムラインの新着」で数える日数。0 は欄を出さない */
 const ACTIVITY_DAYS = [0, 1, 3, 7, 14, 30]
+
+const SITE_MODES: { value: SiteMode; label: string }[] = [
+  { value: 'wiki', label: 'wiki（ページのツリー）' },
+  { value: 'board', label: '掲示板' },
+]
 
 const TAGLINES: { value: SiteTagline; label: string }[] = [
   { value: 'none', label: '無し' },
@@ -103,6 +108,31 @@ export default function SitePanel() {
               <SiteLogo site={{ ...form, title: form.title.trim() || 'BrikRS' }} />
             </div>
           </div>
+          {saveRow}
+        </div>
+      </div>
+      <div className="card shadow-sm">
+        <div className="card-header brand-font">サイトの形</div>
+        <div className="card-body vstack gap-3">
+          <div className="btn-group flex-wrap" role="radiogroup" aria-label="サイトの形">
+            {SITE_MODES.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                role="radio"
+                aria-checked={form.site_mode === m.value}
+                className={`btn btn-outline-primary${form.site_mode === m.value ? ' active' : ''}`}
+                onClick={() => change({ site_mode: m.value })}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <p className="form-text m-0">
+            {form.site_mode === 'board'
+              ? 'サイドバーの上に掲示板の一覧（未読の数・すべてのスレッド・未読だけ）を出し、ナビバーの「最近の更新」を「新着スレッド」にします。ログインしていない人のトップはすべてのスレッドの一覧です。ページのツリーと「＋ 新しいページ」は管理者にだけ出し、ほかの人には掲示板でない最上位のページを「案内」として出します。'
+              : 'ページのツリーを中心にした、ふつうの形です。掲示板のページもツリーの中に置けます。'}
+          </p>
           {saveRow}
         </div>
       </div>

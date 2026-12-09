@@ -2045,6 +2045,43 @@ async fn check_board_owner_only(w: &World, rep: &mut Report) {
     rep.eq("書いた人だけ 外したあと".into(), edit_status(outsider, t).await, 200);
 }
 
+/// サイトの形「掲示板」（6-5）と、未読だけの一覧
+async fn check_site_mode(w: &World, rep: &mut Report) {
+    let admin = w.c(Role::Admin);
+    let (_, mut site) = admin.get("/api/site").await;
+    rep.eq("サイトの形 既定".into(), site["site_mode"].as_str(), Some("wiki"));
+    site["site_mode"] = json!("forum");
+    let (st, _) = admin.req(Method::PUT, "/api/site", Some(site.clone())).await;
+    rep.eq("サイトの形 不明な値".into(), st, 400);
+    site["site_mode"] = json!("board");
+    let (st, _) = w.c(Role::Owner).req(Method::PUT, "/api/site", Some(site.clone())).await;
+    rep.eq("サイトの形 管理者でない".into(), st, 403);
+    admin.ok(Method::PUT, "/api/site", site.clone()).await;
+    // ゲストの / はすべてのスレッドへ。ログイン中は SPA のまま
+    let no_follow = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let res = no_follow.get(format!("{}/", w.base)).send().await.unwrap();
+    let loc = res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
+    rep.eq("掲示板の形 ゲストの /".into(), (res.status().as_u16(), loc), (302, Some("/threads".to_string())));
+    let (st, html) = admin.raw(Method::GET, "/", None).await;
+    rep.eq("掲示板の形 ログイン中の /".into(), (st, html.contains("<title>")), (200, true));
+    let (st, html) = w.c(Role::Guest).raw(Method::GET, "/threads", None).await;
+    rep.eq("掲示板の形 /threads は SPA".into(), (st, html.contains("<title>")), (200, true));
+    // 未読だけ：開いたスレッドは消え、開いていないものは残る（ゲストは開いた時刻を送る）
+    let bd = w.create(Role::Admin, "未読だけの掲示板", Vis::Public, None, "board", json!([])).await;
+    let t1 = w.create(Role::Owner, "読んだスレッド", Vis::Public, Some(bd), "page", World::content("m1", None)).await;
+    let t2 = w.create(Role::Owner, "読んでいないスレッド", Vis::Public, Some(bd), "page", World::content("m2", None)).await;
+    let later = chrono::Utc::now().timestamp() + 60;
+    let (_, v) = w.c(Role::Guest).get(&format!("/api/threads?unread=true&seen={t1}:{later}")).await;
+    let ids: HashSet<i32> = thread_ids(&v).1.into_iter().collect();
+    rep.eq("未読だけ ゲスト".into(), (ids.contains(&t1), ids.contains(&t2)), (false, true));
+    w.c(Role::Outsider).ok(Method::PUT, &format!("/api/pages/{t1}/seen"), json!(null)).await;
+    let (_, v) = w.c(Role::Outsider).get(&format!("/api/pages/{bd}/threads?unread=true")).await;
+    rep.eq("未読だけ ログイン中".into(), thread_ids(&v).1, vec![t2]);
+    // 戻す（ほかの確認に影響しないように）
+    site["site_mode"] = json!("wiki");
+    admin.ok(Method::PUT, "/api/site", site).await;
+}
+
 #[tokio::test]
 #[ignore = "MariaDB が要る（cargo test --test access_matrix -- --ignored）"]
 async fn access_matrix() {
@@ -2086,6 +2123,7 @@ async fn access_matrix() {
     check_board(&w, &mut rep).await;
     check_board_unread(&w, &mut rep).await;
     check_board_owner_only(&w, &mut rep).await;
+    check_site_mode(&w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

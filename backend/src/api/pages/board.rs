@@ -95,6 +95,9 @@ pub struct ThreadsQuery {
     /// ゲストだけ：スレッドを開いた時刻（`id:UNIX秒` をカンマ区切り。ブラウザの localStorage にあるもの）
     #[serde(default)]
     seen: String,
+    /// 未読（unread が 1以上か is_new）のスレッドだけ。続きの読み込みも同じ条件で
+    #[serde(default)]
+    unread: bool,
 }
 
 impl ThreadsQuery {
@@ -175,7 +178,16 @@ async fn list(
     let floor = now - Duration::days(UNREAD_MAX_DAYS);
     let unseen = now - Duration::days(UNSEEN_DAYS);
     let since = |t: i32| seen.get(&t).copied().unwrap_or(unseen).max(floor);
-    let stats = thread_stats(&threads, &kids, &info, &Unread { since: &since, me });
+    let mut stats = thread_stats(&threads, &kids, &info, &Unread { since: &since, me });
+    let is_new = |id: i32| {
+        let p = acc.summary(id);
+        let r = extra.get(&id);
+        p.is_some_and(|p| !p.is_draft && (me.is_none() || p.created_by != me))
+            && r.is_some_and(|r| r.created_at > since(id))
+    };
+    if q.unread {
+        stats.retain(|s| s.unread > 0 || is_new(s.id));
+    }
     let is_pinned = |s: &ThreadStat| split_pinned && extra.get(&s.id).is_some_and(|r| r.is_pinned);
     let (pinned, rest): (Vec<ThreadStat>, Vec<ThreadStat>) = stats.into_iter().partition(|s| is_pinned(s));
     let (mut pinned, _) = page_of(pinned, None, usize::MAX);
@@ -208,7 +220,7 @@ async fn list(
             "replies": s.replies,
             "unread": s.unread,
             // 他の人の、前に開いたあと（一度も開いていなければ最近7日）に立ったスレッド
-            "is_new": !p.is_draft && r.created_at > since(s.id) && (me.is_none() || p.created_by != me),
+            "is_new": is_new(s.id),
             "last_activity_at": s.last_at,
             "last_by": card(s.last_by),
             "is_pinned": r.is_pinned,

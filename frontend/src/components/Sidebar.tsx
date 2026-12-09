@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { accessBadge, restrictingAncestors } from '../access'
 import { api, hasPosts, type PageDetail, type PageSummary } from '../api'
-import { childrenMap, displayTitle, useApp } from '../AppContext'
+import { ancestors, childrenMap, displayTitle, useApp } from '../AppContext'
 import { navigate, pagePath, useRoute } from '../router'
+import { BoardContextCard, BoardListCard, GuideCard } from './SidebarBoards'
 import TemplatePicker from './TemplatePicker'
 import TocList from './TocList'
 
@@ -21,9 +22,19 @@ type DropTarget = { id: number; pos: DropPos }
 
 /** ページツリー。広い画面では左の列、狭い画面ではオフキャンバス（左から出るパネル）になる */
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { editing, pages, setPages, reloadPages, toc, unread } = useApp()
+  const { me, site, editing, pages, setPages, reloadPages, toc, unread } = useApp()
   const route = useRoute()
   const currentId = route.name === 'page' ? route.id : null
+  // 掲示板専用のサイトでは、上に掲示板の一覧。ページのツリー（と「＋ 新しいページ」）は管理者にだけ出し、ほかの人には「案内」
+  const boardMode = site.site_mode === 'board'
+  const showTree = !boardMode || !!me?.is_admin
+  // 開いているページが掲示板・スレッド・返信なら、その掲示板（板の案内カード）
+  const contextBoard =
+    currentId === null
+      ? undefined
+      : ancestors(pages, currentId)
+          .reverse()
+          .find((p) => p.layout === 'board')
   const tree = useMemo(() => childrenMap(pages), [pages])
   const [expanded, setExpanded] = useState<Set<number>>(loadExpanded)
   const [dragId, setDragId] = useState<number | null>(null)
@@ -240,53 +251,60 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     <>
       <aside className={`offcanvas-lg offcanvas-start app-sidebar${open ? ' show' : ''}`} aria-label="ページ一覧">
         <div className="offcanvas-header">
-          <h5 className="offcanvas-title brand-font">ページ一覧</h5>
+          <h5 className="offcanvas-title brand-font">{boardMode ? '掲示板' : 'ページ一覧'}</h5>
           <button type="button" className="btn-close" onClick={onClose} aria-label="閉じる" />
         </div>
         <div className="offcanvas-body">
-          <div className="card side-card shadow-sm">
-            <div className="card-header text-center brand-font">ページ</div>
-            <nav className="tree">
-              {pages.length ? renderNodes(null, 0) : <div className="tree-empty px-3">まだページがありません</div>}
-            </nav>
-            {editing && (
-              <div className="card-footer p-1 dropdown" ref={addMenuRef}>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-link w-100 text-start text-decoration-none"
-                  aria-expanded={addMenuOpen}
-                  onClick={() => setAddMenuOpen((o) => !o)}
-                >
-                  ＋ 新しいページ
-                </button>
-                {/* サイドバーはスクロール領域なので、浮かせると下に目次カードが無いときに切れる。フッターの中に展開する */}
-                <ul className={`dropdown-menu side-add-menu${addMenuOpen ? ' show' : ''}`}>
-                  <li>
-                    <button
-                      className="dropdown-item"
-                      onClick={() => {
-                        setAddMenuOpen(false)
-                        addPage(null)
-                      }}
-                    >
-                      空のページ
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      className="dropdown-item"
-                      onClick={() => {
-                        setAddMenuOpen(false)
-                        setTemplatePickerOpen(true)
-                      }}
-                    >
-                      テンプレートから作成…
-                    </button>
-                  </li>
-                </ul>
-              </div>
-            )}
-          </div>
+          {boardMode && <BoardListCard current={contextBoard?.id ?? null} onPick={onClose} />}
+          {showTree && (
+            <div className={`card side-card shadow-sm${boardMode ? ' mt-3' : ''}`}>
+              <div className="card-header text-center brand-font">ページ</div>
+              <nav className="tree">
+                {pages.length ? renderNodes(null, 0) : <div className="tree-empty px-3">まだページがありません</div>}
+              </nav>
+              {editing && (
+                <div className="card-footer p-1 dropdown" ref={addMenuRef}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-link w-100 text-start text-decoration-none"
+                    aria-expanded={addMenuOpen}
+                    onClick={() => setAddMenuOpen((o) => !o)}
+                  >
+                    ＋ 新しいページ
+                  </button>
+                  {/* サイドバーはスクロール領域なので、浮かせると下に目次カードが無いときに切れる。フッターの中に展開する */}
+                  <ul className={`dropdown-menu side-add-menu${addMenuOpen ? ' show' : ''}`}>
+                    <li>
+                      <button
+                        className="dropdown-item"
+                        onClick={() => {
+                          setAddMenuOpen(false)
+                          addPage(null)
+                        }}
+                      >
+                        空のページ
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        className="dropdown-item"
+                        onClick={() => {
+                          setAddMenuOpen(false)
+                          setTemplatePickerOpen(true)
+                        }}
+                      >
+                        テンプレートから作成…
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          {boardMode && !showTree && <GuideCard onPick={onClose} />}
+          {contextBoard && currentId !== null && (
+            <BoardContextCard board={contextBoard} currentId={currentId} onPick={onClose} />
+          )}
           {toc.length > 0 && (
             <div className="card side-card shadow-sm mt-3">
               <div className="card-header text-center brand-font">目次</div>

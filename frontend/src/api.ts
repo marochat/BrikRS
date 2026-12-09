@@ -100,7 +100,10 @@ export type SiteSettings = {
   sitemap_posts: Switch
   /** 最近の更新の「タイムラインの新着」で数える日数（'0' は欄を出さない） */
   timeline_activity_days: string
+  /** サイトの形：wiki（既定）/ board（掲示板専用。サイドバーは掲示板の一覧、ナビバーは新着スレッド、ゲストのトップはすべてのスレッド） */
+  site_mode: SiteMode
 }
+export type SiteMode = 'wiki' | 'board'
 export type SiteTagline = 'none' | 'powered' | 'custom'
 export type Switch = 'off' | 'on'
 /** 読み込みに失敗しても画面は出せるよう持っておく既定値（サーバーの SiteSettings::default と同じ） */
@@ -114,6 +117,7 @@ export const DEFAULT_SITE: SiteSettings = {
   image_max_px: '0',
   sitemap_posts: 'on',
   timeline_activity_days: '7',
+  site_mode: 'wiki',
 }
 
 /** リアクションの種類（サーバーの interactions::KINDS と同じ並び） */
@@ -583,11 +587,17 @@ export const api = {
     return request<ThreadList>('GET', `/pages/${id}/threads${q.size ? `?${q}` : ''}`)
   },
   /** すべての掲示板のスレッド（ピン留めも区別せず、最後の動きの順） */
-  allThreads: (before?: ThreadSummary) =>
-    request<ThreadList>(
-      'GET',
-      `/threads${before ? `?before_at=${encodeURIComponent(before.last_activity_at)}&before_id=${before.id}` : ''}`,
-    ),
+  allThreads: (opts: { before?: ThreadSummary; seen?: string; unread?: boolean } = {}) => {
+    const q = new URLSearchParams()
+    if (opts.before) {
+      q.set('before_at', opts.before.last_activity_at)
+      q.set('before_id', String(opts.before.id))
+    }
+    if (opts.seen) q.set('seen', opts.seen)
+    // 未読（未読の返信があるか、新しい）スレッドだけ
+    if (opts.unread) q.set('unread', 'true')
+    return request<ThreadList>('GET', `/threads${q.size ? `?${q}` : ''}`)
+  },
   /** タイムラインの投稿・返信のスレッド（タイムラインの配下でなければ 404） */
   thread: (id: number) => request<ThreadDetail>('GET', `/pages/${id}/thread`),
   /** タイムラインの月別アーカイブ（投稿のある月と件数、新しい月から） */

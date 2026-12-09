@@ -16,6 +16,7 @@ import AccountPage from './components/AccountPage'
 import SearchDialog from './components/SearchDialog'
 import TrashPage from './components/TrashPage'
 import RecentPage from './components/RecentPage'
+import ThreadsPage from './components/ThreadsPage'
 
 // OAuth の同意画面（claude.ai・Gemini のコネクタをつなぐときだけ開く）。閲覧者の JS に入れない
 const OAuthConsent = lazy(() => import('./components/OAuthConsent'))
@@ -182,14 +183,18 @@ export default function App() {
     [me, editing, site, pages, reloadPages, snippets, reloadSnippets, patchPage, toc, pendingComments, refreshPendingComments, unread, markTimelineSeen],
   )
 
-  // トップはルートの先頭ページへ
+  // トップはルートの先頭ページへ（掲示板専用のサイトは、すべてのスレッドへ）
   useEffect(() => {
     if (!ready || route.name !== 'home') return
+    if (site.site_mode === 'board') {
+      navigate('/threads', true)
+      return
+    }
     const first = pages
       .filter((p) => p.parent_id === null)
       .sort((a, b) => a.sort_order - b.sort_order)[0]
     if (first) navigate(pagePath(first.id), true)
-  }, [ready, route, pages])
+  }, [ready, route, pages, site.site_mode])
 
   if (!ready) return <div className="loading">読み込み中…</div>
 
@@ -209,6 +214,9 @@ export default function App() {
       break
     case 'recent':
       main = <RecentPage />
+      break
+    case 'threads':
+      main = <ThreadsPage />
       break
     case 'oauthAuthorize':
       main = (

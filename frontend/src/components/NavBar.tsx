@@ -61,9 +61,16 @@ export default function NavBar({ onOpenSidebar }: { onOpenSidebar: () => void })
         <div className={`collapse navbar-collapse${open ? ' show' : ''}`} id="navbar-menu">
           <ul className="navbar-nav me-auto">
             <li className="nav-item">
-              <a className={`nav-link brand-font${active('recent')}`} href="/recent" onClick={go('/recent')}>
-                最近の更新
-              </a>
+              {/* 掲示板専用のサイトでは、最近の更新の代わりにすべてのスレッド */}
+              {site.site_mode === 'board' ? (
+                <a className={`nav-link brand-font${active('threads')}`} href="/threads" onClick={go('/threads')}>
+                  新着スレッド
+                </a>
+              ) : (
+                <a className={`nav-link brand-font${active('recent')}`} href="/recent" onClick={go('/recent')}>
+                  最近の更新
+                </a>
+              )}
             </li>
             <li className="nav-item">
               <button

@@ -3,7 +3,7 @@ import { accessBadge } from '../access'
 import { api, type ThreadSummary } from '../api'
 import { displayTitle, useApp } from '../AppContext'
 import { seenQuery } from '../seen'
-import { navigate, pagePath } from '../router'
+import { navigate, pagePath, useSearch } from '../router'
 import { ago } from '../time'
 import Avatar from './Avatar'
 
@@ -14,6 +14,13 @@ const QuickPost = lazy(() => import('./Editor').then((m) => ({ default: m.QuickP
 export default function Board({ pageId }: { pageId: number }) {
   const { me, editing, markTimelineSeen } = useApp()
   const [composing, setComposing] = useState(false)
+  // サイドバーの「＋ 新しいスレッド」（?new=1）から来たら、投稿欄を開く（URL からは消す）
+  const search = useSearch()
+  useEffect(() => {
+    if (new URLSearchParams(search).get('new') !== '1') return
+    setComposing(true)
+    history.replaceState(null, '', location.pathname)
+  }, [search])
   const [pinned, setPinned] = useState<ThreadSummary[]>([])
   const [threads, setThreads] = useState<ThreadSummary[]>([])
   const [hasMore, setHasMore] = useState(false)
