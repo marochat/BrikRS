@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, type PageDetail, type PageSummary, type ThreadDetail } from '../api'
+import { api, ApiError, hasPosts, type PageDetail, type PageSummary, type ThreadDetail } from '../api'
 import { ancestors, childrenMap, displayTitle, useApp } from '../AppContext'
 import { navigate, pagePath } from '../router'
 import BlockView from './BlockView'
@@ -14,6 +14,7 @@ import { ScheduleControl } from './Schedule'
 import { scheduleLabel } from '../schedule'
 import { accessLabel, canManage, lockedForMe, useGroups } from '../access'
 import Timeline from './Timeline'
+import Board from './Board'
 import Thread, { PostHead } from './Thread'
 import TemplatePicker from './TemplatePicker'
 import { headingsOf, TOC_MIN_HEADINGS, type TocItem } from '../toc'
@@ -225,10 +226,10 @@ export default function PageView({ id }: { id: number }) {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [id, applyServerPage, loadBacklinks])
 
-  // 祖先にタイムラインがあれば、このページはその投稿・返信
+  // 祖先にタイムライン・掲示板があれば、このページはその投稿・返信
   const inThread = ancestors(pages, id)
     .slice(0, -1)
-    .some((c) => c.layout === 'timeline')
+    .some((c) => hasPosts(c.layout))
   useEffect(() => {
     setThread(null)
     if (!inThread) return
@@ -247,7 +248,7 @@ export default function PageView({ id }: { id: number }) {
     if (hasAncestors) threadTop.current?.scrollIntoView({ block: 'start' })
   }, [hasAncestors])
 
-  const isTimeline = page?.layout === 'timeline'
+  const isTimeline = !!page && hasPosts(page.layout)
   const toc: TocItem[] = useMemo(() => {
     const hs = isTimeline ? [] : headingsOf(tocBlocks)
     return hs.length >= TOC_MIN_HEADINGS ? hs : []
@@ -401,6 +402,7 @@ export default function PageView({ id }: { id: number }) {
   const manageAccess = canManage(me, page.created_by_id)
   const ownAccessLabel = page.is_draft ? '下書き' : accessLabel(page, groups)
   const timeline = page.layout === 'timeline'
+  const board = page.layout === 'board'
   const database = page.layout === 'database'
 
   const addChild = async () => {
@@ -682,6 +684,8 @@ export default function PageView({ id }: { id: number }) {
         {timeline ? (
           // 受け付けを切り替えたら読み込み直す（件数・受け付けは一覧の応答に入っている）
           <Timeline key={`${id}-${page.allow_guest_comments}-${page.allow_reactions}`} pageId={id} />
+        ) : board ? (
+          <Board key={id} pageId={id} />
         ) : database ? (
           <DatabaseTable
             key={id}

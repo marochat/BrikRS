@@ -35,6 +35,7 @@ use crate::{
 };
 
 mod activity;
+mod board;
 mod database;
 mod edit;
 mod settings;
@@ -42,6 +43,7 @@ mod timeline;
 mod tree;
 
 pub use activity::{mark_seen, timeline_activity, timeline_unread};
+pub use board::{all_threads, threads};
 pub use database::rows;
 pub(crate) use edit::replace_links;
 pub use edit::{CreateReq, PagePatch, apply_patch, backfill_index, create, create_page, update, update_page};
@@ -69,7 +71,13 @@ pub struct PageSummary {
     pub is_locked: bool,
 }
 
-pub const LAYOUTS: &[&str] = &["page", "timeline", "database"];
+pub const LAYOUTS: &[&str] = &["page", "timeline", "board", "database"];
+
+/// 子ページを投稿として扱う表示形式か（timeline・board）。
+/// 掲示板（board）はタイムラインの仲間で、スレッド＝投稿、返信＝返信。違うのは一覧の見せ方とスレッドのタイトルだけ
+pub fn has_posts(layout: &str) -> bool {
+    matches!(layout, "timeline" | "board")
+}
 const RECENT_LIMIT: u64 = 30;
 
 const SUMMARY_COLUMNS: [page::Column; 11] = [

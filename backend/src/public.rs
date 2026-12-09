@@ -453,7 +453,7 @@ async fn page_head(st: &AppState, headers: &HeaderMap, id: i32) -> AppResult<Str
             "summary"
         }
     );
-    if p.layout == "timeline" {
+    if pages::has_posts(&p.layout) {
         h += &format!(
             "    <link rel=\"alternate\" type=\"application/atom+xml\" title=\"{}\" href=\"{}\" />\n",
             esc(&title),

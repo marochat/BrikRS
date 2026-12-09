@@ -185,7 +185,10 @@ export type GistData = { id: string; url: string; owner: string; description: st
 export type TweetData = { id: string; handle: string; author: string; body: string; date: string; media: boolean }
 
 /** page（通常）/ timeline（子ページを投稿として新しい順に並べる）/ database（子ページを型付きの行として表で並べる） */
-export type PageLayout = 'page' | 'timeline' | 'database'
+export type PageLayout = 'page' | 'timeline' | 'board' | 'database'
+
+/** 子ページを投稿として扱う表示形式か（タイムライン・掲示板。掲示板のスレッドはタイムラインの投稿と同じ扱い） */
+export const hasPosts = (layout: string) => layout === 'timeline' || layout === 'board'
 
 export type RecentItem = {
   id: number
@@ -248,6 +251,27 @@ export type PageDetail = {
 
 /** タイムラインの投稿・返信と、その下の返信の木（返信は新しい順） */
 export type PostNode = PageDetail & { replies: PostNode[] }
+
+/** 掲示板のスレッドの一覧の1件（最後の動きは、見える・下書きでない返信だけから数える） */
+export type ThreadSummary = {
+  id: number
+  /** スレッドのある掲示板（すべてのスレッドの一覧で使う） */
+  board: { id: number; title: string; icon: string } | null
+  title: string
+  icon: string
+  created_at: string
+  created_by: { name: string; avatar: string | null } | null
+  replies: number
+  last_activity_at: string
+  last_by: { name: string; avatar: string | null } | null
+  is_pinned: boolean
+  is_draft: boolean
+  visibility: Visibility
+  is_locked: boolean
+  publish_at: string | null
+}
+
+export type ThreadList = { pinned: ThreadSummary[]; threads: ThreadSummary[]; has_more: boolean }
 
 /** タイムラインの投稿・返信のスレッド */
 export type ThreadDetail = {
@@ -535,6 +559,21 @@ export const api = {
       `/pages/${id}/posts${q.size ? `?${q}` : ''}`,
     )
   },
+  /**
+   * 掲示板のスレッドを最後の動きの新しい順に（20件ずつ）。before は前に受け取った最後のスレッド。
+   * 最初の読み込みではピン留めを pinned で別に返す
+   */
+  threads: (id: number, before?: ThreadSummary) =>
+    request<ThreadList>(
+      'GET',
+      `/pages/${id}/threads${before ? `?before_at=${encodeURIComponent(before.last_activity_at)}&before_id=${before.id}` : ''}`,
+    ),
+  /** すべての掲示板のスレッド（ピン留めも区別せず、最後の動きの順） */
+  allThreads: (before?: ThreadSummary) =>
+    request<ThreadList>(
+      'GET',
+      `/threads${before ? `?before_at=${encodeURIComponent(before.last_activity_at)}&before_id=${before.id}` : ''}`,
+    ),
   /** タイムラインの投稿・返信のスレッド（タイムラインの配下でなければ 404） */
   thread: (id: number) => request<ThreadDetail>('GET', `/pages/${id}/thread`),
   /** タイムラインの月別アーカイブ（投稿のある月と件数、新しい月から） */

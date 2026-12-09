@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PageLayout } from '../api'
+import { hasPosts, type PageLayout } from '../api'
 import { useApp } from '../AppContext'
 
 export type PageSettings = {
@@ -35,10 +35,11 @@ type Props = {
 const LAYOUT_LABELS: Record<PageLayout, string> = {
   page: '通常のページ',
   timeline: 'タイムライン',
+  board: '掲示板',
   database: 'データベース',
 }
 
-/** ページの「…」メニュー：公開範囲・下書き、ロック、表示形式、（タイムラインなら）ゲストコメント・リアクション、Markdown をコピー、テンプレート、ゴミ箱 */
+/** ページの「…」メニュー：公開範囲・下書き、ロック、表示形式、（タイムライン・掲示板なら）ゲストコメント・リアクション、Markdown をコピー、テンプレート、ゴミ箱 */
 export default function PageMenu({
   canManageAccess,
   accessSummary,
@@ -128,13 +129,13 @@ export default function PageMenu({
             </button>
           </li>
         ))}
-        {layout === 'timeline' && (
+        {hasPosts(layout) && (
           <>
             <li>
               <hr className="dropdown-divider" />
             </li>
             <li>
-              <h6 className="dropdown-header">閲覧者から（タイムラインの投稿）</h6>
+              <h6 className="dropdown-header">{layout === 'board' ? '閲覧者から（掲示板のスレッド）' : '閲覧者から（タイムラインの投稿）'}</h6>
             </li>
             <li>
               <button

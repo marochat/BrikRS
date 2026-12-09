@@ -75,8 +75,8 @@ pub async fn update_settings(
             Some(pid) => page::Entity::find_by_id(pid).one(&st.db).await?,
             None => None,
         };
-        if parent.is_none_or(|pp| pp.layout != "timeline") {
-            return Err(AppError::BadRequest("固定できるのはタイムラインの投稿だけです".into()));
+        if parent.is_none_or(|pp| !has_posts(&pp.layout)) {
+            return Err(AppError::BadRequest("固定できるのはタイムラインの投稿・掲示板のスレッドだけです".into()));
         }
     }
     let now = Utc::now();

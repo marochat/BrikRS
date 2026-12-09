@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { accessBadge, restrictingAncestors } from '../access'
-import { api, type PageDetail, type PageSummary } from '../api'
+import { api, hasPosts, type PageDetail, type PageSummary } from '../api'
 import { childrenMap, displayTitle, useApp } from '../AppContext'
 import { navigate, pagePath, useRoute } from '../router'
 import TemplatePicker from './TemplatePicker'
@@ -145,8 +145,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
   const renderNodes = (parentId: number | null, depth: number) =>
     (tree.get(parentId) ?? []).map((p) => {
-      // タイムラインの投稿・データベースの行（子ページ）は数が多くなるので、ツリーには出さない
-      const timeline = p.layout === 'timeline'
+      // タイムラインの投稿・掲示板のスレッド・データベースの行（子ページ）は数が多くなるので、ツリーには出さない
+      const timeline = hasPosts(p.layout)
       const database = p.layout === 'database'
       const kids = timeline || database ? [] : (tree.get(p.id) ?? [])
       const open = expanded.has(p.id) && !timeline && !database
@@ -185,7 +185,10 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             <span className="tree-icon">{p.icon || '📄'}</span>
             <span className={`tree-title${p.is_draft ? ' draft' : ''}`}>{displayTitle(p.title)}</span>
             {timeline && (
-              <span className="tree-badge" title="タイムライン（投稿はページを開くと表示）">
+              <span
+                className="tree-badge"
+                title={p.layout === 'board' ? '掲示板（スレッドはページを開くと表示）' : 'タイムライン（投稿はページを開くと表示）'}
+              >
                 {(tree.get(p.id) ?? []).length}
               </span>
             )}

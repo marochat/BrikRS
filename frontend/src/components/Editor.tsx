@@ -491,8 +491,11 @@ export function QuickPost({
   submitLabel = '投稿',
   autoFocus = false,
   chooseAccess = false,
+  withTitle = false,
 }: {
   parentId: number
+  /** タイトルの欄を出して必須にする（掲示板の新しいスレッド） */
+  withTitle?: boolean
   onPosted: (p: PageDetail) => void
   /** 公開範囲を選べるようにする（タイムラインへの投稿。返信は元の投稿の範囲を引き継ぐので出さない） */
   chooseAccess?: boolean
@@ -511,6 +514,8 @@ export function QuickPost({
   // 投稿の中で「@」から新しいページを作ると、それ自体が投稿になってしまうので作成は出さない
   const getPageItems = usePageSuggestions(editor, parentId, false)
   const [empty, setEmpty] = useState(true)
+  const [title, setTitle] = useState('')
+  const noTitle = withTitle && !title.trim()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { onDoubleClick, zoomView } = useImageZoom()
@@ -524,7 +529,7 @@ export function QuickPost({
 
   /** 投稿する。draft なら下書き保存。予約の日時を入れていれば（下書き保存でなければ）予約投稿 */
   const post = async (draft = false) => {
-    if (busy || isEmpty(editor.document)) return
+    if (busy || isEmpty(editor.document) || noTitle) return
     let publishAt: string | undefined
     if (scheduleAt !== null && !draft) {
       publishAt = localInputToIso(scheduleAt) ?? undefined
@@ -538,7 +543,7 @@ export function QuickPost({
     try {
       const p = await api.createPage(
         parentId,
-        '',
+        withTitle ? title.trim() : '',
         editor.document,
         draft,
         undefined,
@@ -547,6 +552,7 @@ export function QuickPost({
       )
       editor.replaceBlocks(editor.document, [{ type: 'paragraph' }])
       setEmpty(true)
+      setTitle('')
       setScheduleAt(null)
       await reloadPages()
       onPosted(p)
@@ -568,6 +574,25 @@ export function QuickPost({
           }
         }}
       >
+        {withTitle && (
+          <input
+            type="text"
+            className="form-control form-control-sm quick-post-title"
+            placeholder="スレッドのタイトル"
+            aria-label="スレッドのタイトル"
+            maxLength={200}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              // タイトルで Enter を押したら本文へ（IME の確定は除く）
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && !(e.ctrlKey || e.metaKey)) {
+                e.preventDefault()
+                editor.focus()
+              }
+            }}
+            disabled={busy}
+          />
+        )}
         <div className="quick-post-editor">
           <BlockNoteView
             editor={editor}
@@ -600,7 +625,7 @@ export function QuickPost({
           {chooseAccess && me && (
             <AccessSelect value={access} onChange={setAccess} groups={groups} me={me} disabled={busy} />
           )}
-          <button className="btn btn-sm btn-outline-secondary" onClick={() => post(true)} disabled={busy || empty}>
+          <button className="btn btn-sm btn-outline-secondary" onClick={() => post(true)} disabled={busy || empty || noTitle}>
             下書き保存
           </button>
           {/* 予約投稿はタイムラインへの投稿だけ（返信は出さない） */}
@@ -627,7 +652,7 @@ export function QuickPost({
                 />
               </span>
             ))}
-          <button className="btn btn-sm btn-primary px-3" onClick={() => post()} disabled={busy || empty}>
+          <button className="btn btn-sm btn-primary px-3" onClick={() => post()} disabled={busy || empty || noTitle}>
             {scheduleAt !== null ? '予約投稿' : submitLabel}
           </button>
         </div>

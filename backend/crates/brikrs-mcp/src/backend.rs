@@ -104,7 +104,7 @@ pub fn instructions(base: &str, name: Option<&str>, scope: Option<Scope>) -> Str
     format!(
         "BrikRS{site}は、ページを木の形で持つ wiki 兼ミニブログ。{who}\
          ページは #123 のような id で指す。本文は Markdown で受け渡す。\
-         探すときは search_pages か list_pages、読むときは get_page、タイムラインのやり取りは get_thread。{write}"
+         探すときは search_pages か list_pages、読むときは get_page、タイムライン・掲示板のやり取りは get_thread。{write}"
     )
 }
 

@@ -32,12 +32,12 @@ pub fn validate_time(t: DateTime<Utc>, now: DateTime<Utc>) -> AppResult<()> {
     Ok(())
 }
 
-/// 予約できるのはタイムラインの直下の投稿だけ（parent_layout は親ページの表示形式）
+/// 予約できるのはタイムラインの直下の投稿・掲示板のスレッドだけ（parent_layout は親ページの表示形式）
 pub fn ensure_timeline_post(parent_layout: Option<&str>) -> AppResult<()> {
-    if parent_layout == Some("timeline") {
+    if parent_layout.is_some_and(crate::api::pages::has_posts) {
         Ok(())
     } else {
-        Err(AppError::BadRequest("予約できるのはタイムラインへの投稿だけです".into()))
+        Err(AppError::BadRequest("予約できるのはタイムラインへの投稿・掲示板のスレッドだけです".into()))
     }
 }
 

@@ -84,7 +84,7 @@ pub struct IdArgs {
 pub struct ListArgs {
     /// このページの下だけを出す（省略するとすべて）
     parent_id: Option<i32>,
-    /// タイムラインの投稿・返信も1件ずつ出す（既定は件数だけ。多いので必要なときだけ）
+    /// タイムラインの投稿・掲示板のスレッドと返信も1件ずつ出す（既定は件数だけ。多いので必要なときだけ）
     #[serde(default)]
     include_posts: bool,
 }
@@ -94,7 +94,7 @@ pub struct CreateArgs {
     /// 本文（Markdown）。title を省略し、先頭が「# 見出し」ならそれをタイトルにする
     markdown: String,
     title: Option<String>,
-    /// 親ページの id（省略すると最上位）。タイムラインの id を指定すると、そのタイムラインへの新しい投稿になる
+    /// 親ページの id（省略すると最上位）。タイムラインの id を指定すると、そのタイムラインへの新しい投稿になる（掲示板の id なら新しいスレッド。タイトルを付ける）
     parent_id: Option<i32>,
     /// 下書き（自分だけが見られる）にする
     #[serde(default)]
@@ -106,7 +106,7 @@ pub struct CreateArgs {
     groups: Vec<String>,
     /// ページのアイコン（絵文字1つ）
     icon: Option<String>,
-    /// 予約投稿：この日時に公開する（RFC 3339、例：2026-12-24T09:00:00+09:00）。タイムラインへの投稿だけ。それまでは下書き
+    /// 予約投稿：この日時に公開する（RFC 3339、例：2026-12-24T09:00:00+09:00）。タイムラインへの投稿・掲示板のスレッドだけ。それまでは下書き
     publish_at: Option<String>,
 }
 
@@ -170,6 +170,7 @@ fn label(p: &PageRow) -> String {
     let mut tags = Vec::new();
     match p.layout.as_str() {
         "timeline" => tags.push("タイムライン"),
+        "board" => tags.push("掲示板"),
         "database" => tags.push("データベース"),
         _ => {}
     }
@@ -210,7 +211,7 @@ fn tree(pages: &[PageRow], root: Option<i32>, include_posts: bool) -> String {
             out.push_str(&"  ".repeat(depth));
             out.push_str("- ");
             out.push_str(&label(p));
-            if p.layout == "timeline" && !include_posts {
+            if matches!(p.layout.as_str(), "timeline" | "board") && !include_posts {
                 let n = count(kids, p.id);
                 if n > 0 {
                     out.push_str(&format!("（投稿・返信 {n} 件）"));
@@ -296,7 +297,7 @@ impl BrikrsServer {
         self.api.get_text(&format!("/pages/{}", a.id), &[("format", "markdown")]).await
     }
 
-    /// ページの一覧を木の形で出す（見られるページだけ。ゴミ箱は除く）。タイムラインの投稿・返信は、既定では件数だけ
+    /// ページの一覧を木の形で出す（見られるページだけ。ゴミ箱は除く）。タイムライン・掲示板の投稿・返信は、既定では件数だけ
     #[tool(annotations(read_only_hint = true))]
     async fn list_pages(&self, Parameters(a): Parameters<ListArgs>) -> ToolResult {
         let v = self.api.get_json("/pages", &[]).await?;
@@ -310,13 +311,13 @@ impl BrikrsServer {
         Ok(if out.is_empty() { "ページはありません".into() } else { out })
     }
 
-    /// タイムラインの投稿と、その下の返信をまとめて Markdown で読む（投稿・返信のどれの id でもよい。見られるものだけ）。各見出しの #id に reply で返信できる
+    /// タイムラインの投稿（掲示板のスレッド）と、その下の返信をまとめて Markdown で読む（投稿・返信のどれの id でもよい。見られるものだけ）。各見出しの #id に reply で返信できる
     #[tool(annotations(read_only_hint = true))]
     async fn get_thread(&self, Parameters(a): Parameters<IdArgs>) -> ToolResult {
         self.api.get_text(&format!("/pages/{}/thread", a.id), &[("format", "markdown")]).await
     }
 
-    /// 最近更新されたページ（新しい順に最大30件。タイムラインの投稿・返信は除く）
+    /// 最近更新されたページ（新しい順に最大30件。タイムライン・掲示板の投稿・返信は除く）
     #[tool(annotations(read_only_hint = true))]
     async fn recent_changes(&self) -> ToolResult {
         let items = self.api.get_json("/recent", &[]).await?;
@@ -324,7 +325,7 @@ impl BrikrsServer {
         Ok(if out.is_empty() { "最近更新されたページはありません".into() } else { out })
     }
 
-    /// 新しいページを作る（本文は Markdown）。タイムラインの id を parent_id にすると、新しい投稿になる。返信は reply を使う
+    /// 新しいページを作る（本文は Markdown）。タイムラインの id を parent_id にすると新しい投稿、掲示板の id なら新しいスレッドになる。返信は reply を使う
     #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false))]
     async fn create_page(&self, Parameters(a): Parameters<CreateArgs>) -> ToolResult {
         let body = json!({
@@ -345,7 +346,7 @@ impl BrikrsServer {
         })
     }
 
-    /// タイムラインの投稿・返信に返信する（本文は Markdown。返信先の下に作られる）
+    /// タイムラインの投稿・掲示板のスレッドとその返信に返信する（本文は Markdown。返信先の下に作られる）
     #[tool(annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false))]
     async fn reply(&self, Parameters(a): Parameters<ReplyArgs>) -> ToolResult {
         let body = json!({ "markdown": a.markdown, "reply_to": a.reply_to });

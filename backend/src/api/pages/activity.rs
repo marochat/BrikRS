@@ -186,8 +186,8 @@ pub async fn mark_seen(
 ) -> AppResult<Json<Value>> {
     let acc = Access::load(&st.db, Some(&cu)).await?;
     acc.ensure_visible(id)?;
-    if acc.summary(id).is_none_or(|p| p.layout != "timeline") {
-        return Err(AppError::BadRequest("タイムラインではありません".into()));
+    if acc.summary(id).is_none_or(|p| !has_posts(&p.layout)) {
+        return Err(AppError::BadRequest("タイムライン・掲示板ではありません".into()));
     }
     let previous = timeline_read::Entity::find_by_id((cu.user.id, id))
         .one(&st.db)

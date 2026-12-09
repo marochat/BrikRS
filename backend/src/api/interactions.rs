@@ -59,7 +59,7 @@ pub struct Policy {
 /// タイムラインのページの設定とサイト設定から
 pub fn policy_of(st: &AppState, timeline: &page::Model) -> Policy {
     let s = site::current(st);
-    let is_timeline = timeline.layout == "timeline";
+    let is_timeline = pages::has_posts(&timeline.layout);
     Policy {
         comments: is_timeline && s.guest_comments_on() && timeline.allow_guest_comments,
         reactions: is_timeline && s.reactions_on() && timeline.allow_reactions,

@@ -5,23 +5,23 @@ use sea_orm::Condition;
 
 const MAX_POSTS_PER_REQUEST: u64 = 20;
 
-/// タイムラインの投稿とその返信（タイムライン表示のページの子孫）。最近の更新やサイトのフィードからは外す
+/// タイムラインの投稿とその返信（タイムライン・掲示板のページの子孫）。最近の更新やサイトのフィードからは外す
 pub fn timeline_post_ids(all: &[PageSummary]) -> HashSet<i32> {
     let pairs: Vec<(i32, Option<i32>)> = all.iter().map(|p| (p.id, p.parent_id)).collect();
     all.iter()
-        .filter(|p| p.layout == "timeline")
+        .filter(|p| has_posts(&p.layout))
         .flat_map(|t| subtree_levels(&pairs, t.id).into_iter().skip(1).flatten())
         .collect()
 }
 
-/// id がタイムラインの投稿・返信なら、そのタイムラインの id と、id から元の投稿までの祖先（近い順、id 自身は含まない）
+/// id がタイムライン・掲示板の投稿・返信なら、そのタイムライン（掲示板）の id と、id から元の投稿までの祖先（近い順、id 自身は含まない）
 pub fn thread_position(all: &[PageSummary], id: i32) -> Option<(i32, Vec<i32>)> {
     let by_id: HashMap<i32, &PageSummary> = all.iter().map(|p| (p.id, p)).collect();
     let mut chain = Vec::new();
     let mut cur = by_id.get(&id)?.parent_id;
     while let Some(c) = cur {
         let p = by_id.get(&c)?;
-        if p.layout == "timeline" {
+        if has_posts(&p.layout) {
             return Some((c, chain));
         }
         // 循環していたら諦める（move_page で防いでいるが念のため）

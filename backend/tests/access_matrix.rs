@@ -1831,6 +1831,136 @@ fn urlencode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
+// ---------- 掲示板（スレッドの一覧） ----------
+
+/// スレッドの一覧の id（pinned と threads を別に）
+fn thread_ids(v: &Value) -> (Vec<i32>, Vec<i32>) {
+    let ids = |k: &str| {
+        v[k].as_array().map_or_else(Vec::new, |a| a.iter().filter_map(|t| t["id"].as_i64()).map(|i| i as i32).collect())
+    };
+    (ids("pinned"), ids("threads"))
+}
+
+/// 一覧の中のスレッド id の項目
+fn thread_in(v: &Value, id: i32) -> Value {
+    ["pinned", "threads"]
+        .iter()
+        .flat_map(|k| v[*k].as_array().cloned().unwrap_or_default())
+        .find(|t| t["id"] == json!(id))
+        .unwrap_or(Value::Null)
+}
+
+async fn check_board(w: &World, rep: &mut Report) {
+    let (owner, admin, guest) = (w.c(Role::Owner), w.c(Role::Admin), w.c(Role::Guest));
+    let bd = w.create(Role::Admin, "掲示板", Vis::Public, None, "board", json!([])).await;
+    let plain = w.create(Role::Admin, "ふつうのページ（掲示板の確認）", Vis::Public, None, "page", json!([])).await;
+    let body = |m: &str| World::content(m, None);
+    // スレッド：公開・グループ・下書き（いずれも alice）→ 1秒あけて bob の公開スレッド
+    let t_old = w.create(Role::Owner, "古いスレッド", Vis::Public, Some(bd), "page", body("bd1")).await;
+    let t_grp = w.create(Role::Owner, "グループのスレッド", Vis::Group, Some(bd), "page", body("bd2")).await;
+    let t_draft = w.create(Role::Owner, "下書きのスレッド", Vis::Draft, Some(bd), "page", body("bd3")).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let t_new = w.create(Role::Outsider, "新しいスレッド", Vis::Public, Some(bd), "page", body("bd4")).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    // 古いスレッドへの、グループだけに見える返信（見える人の一覧でだけ上に上がる）
+    let r_grp = w.create(Role::Insider, "", Vis::Group, Some(t_old), "page", body("bd5")).await;
+    // 新しいスレッドへの下書きの返信と、その下の公開の返信（誰の一覧でも数えない）
+    let r_draft = w.create(Role::Insider, "", Vis::Draft, Some(t_new), "page", body("bd6")).await;
+    let _r_under = w.create(Role::Insider, "", Vis::Public, Some(r_draft), "page", body("bd7")).await;
+
+    let all_threads: HashSet<i32> = [t_old, t_grp, t_draft, t_new].into();
+    for r in ROLES {
+        let c = w.c(r);
+        let group = matches!(r, Role::Insider | Role::Owner | Role::Admin);
+        let mut want: HashSet<i32> = [t_old, t_new].into();
+        if group {
+            want.insert(t_grp);
+        }
+        if matches!(r, Role::Owner | Role::Admin) {
+            want.insert(t_draft);
+        }
+        let (st, v) = c.get(&format!("/api/pages/{bd}/threads")).await;
+        rep.eq(format!("{r:?} 掲示板 一覧の取得"), st, 200);
+        let (pinned, threads) = thread_ids(&v);
+        rep.eq(format!("{r:?} 掲示板 見えるスレッド"), threads.iter().copied().collect::<HashSet<_>>(), want.clone());
+        rep.eq(format!("{r:?} 掲示板 ピン留め（無し）"), pinned, vec![]);
+        // 並び：グループの返信が見える人は古いスレッドが先頭、見えない人は新しいスレッドが先頭で古いスレッドが2番目
+        let head: Vec<i32> = threads.iter().copied().take(2).collect();
+        let want_head = if group { vec![t_old, t_new] } else { vec![t_new, t_old] };
+        rep.eq(format!("{r:?} 掲示板 最後の動きの順"), head, want_head);
+        let old = thread_in(&v, t_old);
+        rep.eq(format!("{r:?} 掲示板 古いスレッドの返信数"), old["replies"].as_i64(), Some(if group { 1 } else { 0 }));
+        rep.eq(
+            format!("{r:?} 掲示板 古いスレッドの最後に書いた人"),
+            old["last_by"]["name"].as_str().map(str::to_string),
+            Some(if group { "carol" } else { "alice" }.to_string()),
+        );
+        rep.eq(format!("{r:?} 掲示板 新しいスレッドの返信数（下書きとその下は数えない）"), thread_in(&v, t_new)["replies"].as_i64(), Some(0));
+        rep.eq(format!("{r:?} 掲示板 スレッドのタイトル"), old["title"].as_str(), Some("古いスレッド"));
+        // すべてのスレッド（板をまたぐ一覧）にも同じものが出る
+        let (_, all) = c.get("/api/threads").await;
+        let mine: HashSet<i32> = thread_ids(&all).1.into_iter().filter(|i| all_threads.contains(i)).collect();
+        rep.eq(format!("{r:?} すべてのスレッド"), mine, want);
+        rep.eq(format!("{r:?} すべてのスレッド 板の名前"), thread_in(&all, t_old)["board"]["id"].as_i64(), Some(bd as i64));
+        // スレッドの画面（/thread）はタイムラインと同じ
+        let (st, th) = c.get(&format!("/api/pages/{t_old}/thread")).await;
+        rep.eq(format!("{r:?} 掲示板 スレッドの画面"), (st, th["timeline"]["id"].as_i64()), (200, Some(bd as i64)));
+        rep.eq(format!("{r:?} 掲示板 スレッドの画面の返信"), ids_in(&th["replies"]).contains(&r_grp), group);
+        // 最近の更新には出さない（タイムラインの投稿と同じ）
+        let (_, recent) = c.get("/api/recent").await;
+        rep.eq(format!("{r:?} 掲示板 最近の更新に出さない"), ids_in(&recent).contains(&t_old), false);
+    }
+    // 新着（サイドバーの「新着 N」）：ゲストは古い・新しいスレッドの2件、bob は自分のを除いて古いスレッドの1件
+    rep.eq("Guest 掲示板 新着".into(), unread_of(guest, "/api/timelines/unread", bd).await, 2);
+    rep.eq("Outsider 掲示板 新着".into(), unread_of(w.c(Role::Outsider), "/api/timelines/unread", bd).await, 1);
+    let (st, _) = w.c(Role::Outsider).req(Method::PUT, &format!("/api/pages/{bd}/seen"), None).await;
+    rep.eq("掲示板 開いた時刻を残す".into(), st, 200);
+
+    // 掲示板でない・見えないページ、続きの位置の指定の誤り
+    let (st, _) = guest.get(&format!("/api/pages/{plain}/threads")).await;
+    rep.eq("掲示板でないページの一覧".into(), st, 404);
+    let (st, _) = guest.get(&format!("/api/pages/{t_grp}/threads")).await;
+    rep.eq("見えないページの一覧".into(), st, 404);
+    let (st, _) = guest.get(&format!("/api/pages/{bd}/threads?before_id={t_old}")).await;
+    rep.eq("続きの位置（id だけ）".into(), st, 400);
+    // 続きの読み込み：先頭の位置を渡すと、先頭より後ろだけ
+    let (_, v) = admin.get(&format!("/api/pages/{bd}/threads")).await;
+    let first = &v["threads"][0];
+    let at = first["last_activity_at"].as_str().unwrap().to_string();
+    let path = format!("/api/pages/{bd}/threads?before_at={}&before_id={}", urlencode(&at), first["id"]);
+    let (_, rest) = admin.get(&path).await;
+    let rest_ids: HashSet<i32> = thread_ids(&rest).1.into_iter().collect();
+    let want: HashSet<i32> = all_threads.iter().copied().filter(|&i| i != t_old).collect();
+    rep.eq("掲示板 続きの読み込み".into(), rest_ids, want);
+
+    // ピン留め：先頭に別に出す（見える人だけ）。続きの読み込みでは出さない
+    admin.ok(Method::PUT, &format!("/api/pages/{t_grp}/settings"), json!({ "is_pinned": true })).await;
+    let (_, v) = w.c(Role::Insider).get(&format!("/api/pages/{bd}/threads")).await;
+    let (pinned, threads) = thread_ids(&v);
+    rep.eq("掲示板 ピン留め".into(), (pinned, threads.contains(&t_grp)), (vec![t_grp], false));
+    let (_, v) = guest.get(&format!("/api/pages/{bd}/threads")).await;
+    rep.eq("Guest 掲示板 見えないピン留め".into(), thread_ids(&v).0, vec![]);
+    let (_, rest) = w.c(Role::Insider).get(&path).await;
+    rep.eq("掲示板 続きの読み込みにピン留めを出さない".into(), thread_ids(&rest).0, vec![]);
+
+    // 予約：掲示板のスレッドは予約できる
+    let (st, _) = owner
+        .req(Method::POST, "/api/pages", Some(json!({ "parent_id": bd, "title": "予約のスレッド", "content": body("bd8"), "publish_at": iso_in(3600) })))
+        .await;
+    rep.eq("掲示板 予約のスレッド".into(), st, 200);
+
+    // 表示形式の切り替え：タイムラインにすると同じ投稿が /posts に出て、/threads は 404。戻すと元どおり
+    admin.ok(Method::PUT, &format!("/api/pages/{bd}/settings"), json!({ "layout": "timeline" })).await;
+    let (_, posts) = guest.get(&format!("/api/pages/{bd}/posts")).await;
+    let top: HashSet<i32> = posts["posts"].as_array().unwrap().iter().filter_map(|p| p["id"].as_i64()).map(|i| i as i32).collect();
+    rep.eq("掲示板 → タイムライン 投稿".into(), top, [t_old, t_new].into());
+    let (st, _) = guest.get(&format!("/api/pages/{bd}/threads")).await;
+    rep.eq("掲示板 → タイムライン /threads".into(), st, 404);
+    admin.ok(Method::PUT, &format!("/api/pages/{bd}/settings"), json!({ "layout": "board" })).await;
+    let (_, v) = guest.get(&format!("/api/pages/{bd}/threads")).await;
+    rep.eq("タイムライン → 掲示板".into(), thread_ids(&v).1.into_iter().collect::<HashSet<_>>(), [t_old, t_new].into());
+}
+
 #[tokio::test]
 #[ignore = "MariaDB が要る（cargo test --test access_matrix -- --ignored）"]
 async fn access_matrix() {
@@ -1868,6 +1998,8 @@ async fn access_matrix() {
     check_oauth(&env, &w, &mut rep).await;
     check_auth_failure_limit(&env, &w, &mut rep).await;
     check_scheduled(&w, &mut rep).await;
+    // 掲示板は最後に（スレッドを作るので、ほかの確認の数に影響しないように）
+    check_board(&w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;

@@ -26,10 +26,10 @@ pub fn thread_info(all: &[PageSummary], id: i32) -> Option<ThreadInfo> {
 
 /// 返信先として正しいか（id の打ち間違いで、関係ないページの下に作らないように）
 pub fn check_reply_target(all: &[PageSummary], pid: i32) -> Result<(), String> {
-    if all.iter().any(|s| s.id == pid && s.layout == "timeline") {
-        Err(format!("ページ {pid} はタイムラインです。新しい投稿にするなら、親（parent）に {pid} を指定してください"))
+    if all.iter().any(|s| s.id == pid && pages::has_posts(&s.layout)) {
+        Err(format!("ページ {pid} はタイムライン・掲示板です。新しい投稿（スレッド）にするなら、親（parent）に {pid} を指定してください"))
     } else if thread_info(all, pid).is_none() {
-        Err(format!("ページ {pid} はタイムラインの投稿・返信ではありません（子ページを作るなら、親（parent）を指定してください）"))
+        Err(format!("ページ {pid} はタイムライン・掲示板の投稿・返信ではありません（子ページを作るなら、親（parent）を指定してください）"))
     } else {
         Ok(())
     }
