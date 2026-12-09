@@ -291,7 +291,7 @@
   - `backend/src/api/oauth.rs`：同意画面の API（`/api/oauth/authorize`・`approve`・`deny`）と、管理画面のクライアント（`/api/admin/oauth-clients`）
   - 画面：同意画面 `OAuthConsent.tsx`、管理画面の「OAuth」タブ `OAuthClientsPanel.tsx`（どちらも遅延読み込み）。ログインの `?next=` で同意画面に戻る（同じサイトのパスだけ）
   - 結合テストに OAuth の行を足した（メタデータ・401 の resource_metadata・クライアントの登録・同意画面の検査・同意のパスワード／権限／誰として／CSRF・verifier 違い・secret 違い・発行・リフレッシュ・コードの使い回し・失効・API 専用ユーザーとして・クライアントの無効化）
-- **確認（2026-12-06、jagha・0.22.0）**：claude.ai（API 専用ユーザー claude・投稿だけ）と Gemini アプリ（API 専用ユーザー gemini・投稿だけ）の両方で、つないで投稿できた。claude.ai はプロトコル 2026-07-28、Gemini は 2025-11-25 で、Gemini は1回のやり取りで initialize を何度も送る（セッションを持たないので問題ない）。つなぎ方は README の「claude.ai・Gemini からつなぐ」
+- **確認（2026-12-06、本番・0.22.0）**：claude.ai（API 専用ユーザー claude・投稿だけ）と Gemini アプリ（API 専用ユーザー gemini・投稿だけ）の両方で、つないで投稿できた。claude.ai はプロトコル 2026-07-28、Gemini は 2025-11-25 で、Gemini は1回のやり取りで initialize を何度も送る（セッションを持たないので問題ない）。つなぎ方は README の「claude.ai・Gemini からつなぐ」
   - 残り：時間をおいた後のリフレッシュ（ログの `oauth: token refreshed`。0.22.0 では debug でしか出ないので、ログの見直しの版から確かめる）
 
 ---
