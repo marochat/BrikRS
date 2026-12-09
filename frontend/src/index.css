@@ -2258,6 +2258,48 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
   gap: 4px;
 }
 
+/* 掲示板のスレッドの返信（BoardThread.tsx）：古い順の一列 */
+.board-replies {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.board-reply {
+  padding: 10px 0 6px;
+  border-bottom: 1px solid var(--bs-border-color);
+  scroll-margin-top: 80px;
+}
+
+.board-reply .timeline-post-head {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.board-reply .thread-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.board-reply-seq {
+  min-width: 1.5em;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.board-reply.flash {
+  animation: board-reply-flash 1.6s ease-out;
+}
+
+@keyframes board-reply-flash {
+  from {
+    background: var(--bs-warning-bg-subtle);
+  }
+  to {
+    background: transparent;
+  }
+}
+
 .timeline-sentinel {
   display: flex;
   justify-content: center;

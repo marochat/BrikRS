@@ -15,6 +15,7 @@ import { scheduleLabel } from '../schedule'
 import { accessLabel, canManage, lockedForMe, useGroups } from '../access'
 import Timeline from './Timeline'
 import Board from './Board'
+import BoardThread from './BoardThread'
 import Thread, { PostHead } from './Thread'
 import TemplatePicker from './TemplatePicker'
 import { headingsOf, TOC_MIN_HEADINGS, type TocItem } from '../toc'
@@ -699,8 +700,27 @@ export default function PageView({ id }: { id: number }) {
             <ThreadInteractions key={`replies-${id}`} id={id} thread={thread}>
               <section className="thread-page">
                 <h2>返信</h2>
-                <Thread key={id} id={id} replies={thread.replies} alwaysOpen />
-                {thread.replies.length === 0 && !editable && <p className="muted small">まだ返信はありません</p>}
+                {thread.timeline.layout === 'board' && thread.ancestors.length === 0 ? (
+                  // 掲示板のスレッドは、返信を古い順の一列で
+                  <BoardThread key={id} id={id} replies={thread.replies} />
+                ) : (
+                  <>
+                    {thread.timeline.layout === 'board' && (
+                      <p className="small">
+                        <a
+                          href={`${pagePath(thread.ancestors[0].id)}#reply-${id}`}
+                          onClick={(e) => (
+                            e.preventDefault(), navigate(`${pagePath(thread.ancestors[0].id)}#reply-${id}`)
+                          )}
+                        >
+                          スレッドの中で見る
+                        </a>
+                      </p>
+                    )}
+                    <Thread key={id} id={id} replies={thread.replies} alwaysOpen />
+                    {thread.replies.length === 0 && !editable && <p className="muted small">まだ返信はありません</p>}
+                  </>
+                )}
               </section>
             </ThreadInteractions>
           )

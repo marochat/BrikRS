@@ -492,8 +492,11 @@ export function QuickPost({
   autoFocus = false,
   chooseAccess = false,
   withTitle = false,
+  initialContent = [],
 }: {
   parentId: number
+  /** 返信欄の初めの中身（「引用して返信」の引用）。変えるときは key で作り直す */
+  initialContent?: unknown[]
   /** タイトルの欄を出して必須にする（掲示板の新しいスレッド） */
   withTitle?: boolean
   onPosted: (p: PageDetail) => void
@@ -510,10 +513,10 @@ export function QuickPost({
   const [access, setAccess] = useState<Access>(PUBLIC_ACCESS)
   /** 予約投稿の日時（入力欄の値）。null なら予約しない */
   const [scheduleAt, setScheduleAt] = useState<string | null>(null)
-  const editor = useBrikEditor([], quickPostDictionary)
+  const editor = useBrikEditor(initialContent, quickPostDictionary)
   // 投稿の中で「@」から新しいページを作ると、それ自体が投稿になってしまうので作成は出さない
   const getPageItems = usePageSuggestions(editor, parentId, false)
-  const [empty, setEmpty] = useState(true)
+  const [empty, setEmpty] = useState(() => isEmpty(editor.document))
   const [title, setTitle] = useState('')
   const noTitle = withTitle && !title.trim()
   const [busy, setBusy] = useState(false)
@@ -524,7 +527,13 @@ export function QuickPost({
   const onDropCapture = useTableImageDrop(editor)
 
   useEffect(() => {
-    if (autoFocus) editor.focus()
+    if (!autoFocus) return
+    editor.focus()
+    // 引用が入っているときは、その下の段落から書き始める
+    const last = editor.document[editor.document.length - 1]
+    if (initialContent.length && last) editor.setTextCursorPosition(last, 'end')
+    // 初めの中身は作ったときだけ使う
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFocus, editor])
 
   /** 投稿する。draft なら下書き保存。予約の日時を入れていれば（下書き保存でなければ）予約投稿 */
