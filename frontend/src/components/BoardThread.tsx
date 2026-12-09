@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { othersPostForMe } from '../access'
 import { api, type PageDetail, type PostNode } from '../api'
 import { useApp } from '../AppContext'
@@ -45,11 +45,29 @@ export default function BoardThread({ id, replies: initial }: { id: number; repl
   const [target, setTarget] = useState<Target | null>(null)
   const flat = useMemo(() => flattenReplies(replies), [replies])
 
-  // URL の #reply-<id> の返信へ移る（返信のページの「スレッドの中で見る」から来たとき）
+  // 開いたときの位置（一度だけ）：URL の #reply-<id> があればその返信（返信のページの「スレッドの中で見る」から来たとき）。
+  // 無ければ、前に開いたあとの最初の返信（「NEW」の付く他の人の返信）、それも無ければ一番新しい返信が見えるところまで
+  // （長いスレッドで、最新までスクロールしなくて済むように。短ければ動かない）。NEW の境目が決まってから
+  const positioned = useRef(false)
   useEffect(() => {
+    if (positioned.current) return
     const to = replyAnchor(location.hash)
-    if (to !== null) requestAnimationFrame(() => scrollToReply(to))
-  }, [])
+    if (to !== null) {
+      positioned.current = true
+      requestAnimationFrame(() => scrollToReply(to))
+      return
+    }
+    if (since === null) return
+    positioned.current = true
+    const firstNew = flat.find(
+      (r) => !r.is_draft && r.created_by_id !== (me?.id ?? null) && Date.parse(r.created_at) > since,
+    )
+    const target = firstNew ?? flat[flat.length - 1]
+    if (!target) return
+    requestAnimationFrame(() =>
+      document.getElementById(anchorOf(target.id))?.scrollIntoView({ block: firstNew ? 'start' : 'nearest' }),
+    )
+  }, [since, flat, me])
 
   /** 返信の木を読み直す（返信を足した・ゴミ箱へ移したあと） */
   const reload = async () => {

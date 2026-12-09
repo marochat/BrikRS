@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, hasPosts, type PageDetail, type PageSummary, type ThreadDetail } from '../api'
-import { ancestors, childrenMap, displayTitle, useApp } from '../AppContext'
+import { AppContext, ancestors, childrenMap, displayTitle, useApp } from '../AppContext'
 import { navigate, pagePath } from '../router'
 import BlockView from './BlockView'
 import DatabaseTable from './DatabaseTable'
@@ -47,7 +47,25 @@ async function copyText(text: Promise<string>) {
   await navigator.clipboard.writeText(await text)
 }
 
+/**
+ * 掲示板（掲示板そのもの・スレッド・返信）では、ログインしている人は常に編集モード（閲覧・編集の切り替えも出さない）。
+ * ほかのページの表示モードは変えない（サイドバーなど、ページの外には効かせない）
+ */
 export default function PageView({ id }: { id: number }) {
+  const app = useApp()
+  const inBoard = ancestors(app.pages, id).some((c) => c.layout === 'board')
+  const value = useMemo(
+    () => (inBoard && app.me && !app.editing ? { ...app, editing: true } : app),
+    [app, inBoard],
+  )
+  return (
+    <AppContext.Provider value={value}>
+      <PageBody id={id} inBoard={inBoard} />
+    </AppContext.Provider>
+  )
+}
+
+function PageBody({ id, inBoard }: { id: number; inBoard: boolean }) {
   const { me, editing, setEditing, pages, patchPage, reloadPages, setToc } = useApp()
   // 目次の元になる本文（保存のたびに更新する。打鍵ごとには作り直さない）
   const [tocBlocks, setTocBlocks] = useState<unknown[]>([])
@@ -507,25 +525,27 @@ export default function PageView({ id }: { id: number }) {
                 />
               </>
             )}
-            {/* 編集モードでは変更が自動で保存され続けるので、「完了」ではなく表示の切り替えにしている */}
-            <div className="btn-group btn-group-sm mode-toggle ms-1" role="group" aria-label="表示モード">
-              <button
-                type="button"
-                className={`btn ${editable ? 'btn-outline-secondary' : 'btn-secondary'}`}
-                aria-pressed={!editable}
-                onClick={() => setEditing(false)}
-              >
-                閲覧
-              </button>
-              <button
-                type="button"
-                className={`btn ${editable ? 'btn-primary' : 'btn-outline-primary'}`}
-                aria-pressed={editable}
-                onClick={() => setEditing(true)}
-              >
-                編集
-              </button>
-            </div>
+            {/* 編集モードでは変更が自動で保存され続けるので、「完了」ではなく表示の切り替えにしている。掲示板では常に編集モード */}
+            {!inBoard && (
+              <div className="btn-group btn-group-sm mode-toggle ms-1" role="group" aria-label="表示モード">
+                <button
+                  type="button"
+                  className={`btn ${editable ? 'btn-outline-secondary' : 'btn-secondary'}`}
+                  aria-pressed={!editable}
+                  onClick={() => setEditing(false)}
+                >
+                  閲覧
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${editable ? 'btn-primary' : 'btn-outline-primary'}`}
+                  aria-pressed={editable}
+                  onClick={() => setEditing(true)}
+                >
+                  編集
+                </button>
+              </div>
+            )}
           </div>
         )}
       </header>
