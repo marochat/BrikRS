@@ -22,12 +22,15 @@ type DropTarget = { id: number; pos: DropPos }
 
 /** ページツリー。広い画面では左の列、狭い画面ではオフキャンバス（左から出るパネル）になる */
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { me, site, editing, pages, setPages, reloadPages, toc, unread } = useApp()
+  const { me, site, editing, setEditing, pages, setPages, reloadPages, toc, unread } = useApp()
   const route = useRoute()
   const currentId = route.name === 'page' ? route.id : null
   // 掲示板専用のサイトでは、上に掲示板の一覧。ページのツリー（と「＋ 新しいページ」）は管理者にだけ出し、ほかの人には「案内」
   const boardMode = site.site_mode === 'board'
   const showTree = !boardMode || !!me?.is_admin
+  // 「＋ 新しいページ」：ふだんは編集モードのときだけ。掲示板専用のサイトでは掲示板のページに「閲覧／編集」の切り替えが無いので、
+  // 管理者には編集モードでなくても出す（作ったページは編集モードで開く）
+  const canAdd = editing || (boardMode && !!me?.is_admin)
   // 開いているページが掲示板・スレッド・返信なら、その掲示板（板の案内カード）
   const contextBoard =
     currentId === null
@@ -82,6 +85,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
   const addPage = async (parentId: number | null) => {
     const p = await api.createPage(parentId)
+    setEditing(true)
     await reloadPages()
     if (parentId !== null) setExpanded((s) => new Set([...s, parentId]))
     navigate(pagePath(p.id))
@@ -90,6 +94,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const addFromTemplate = async (tpl: PageDetail) => {
     setTemplatePickerOpen(false)
     const p = await api.createFromTemplate(null, tpl)
+    setEditing(true)
     await reloadPages()
     navigate(pagePath(p.id))
   }
@@ -262,7 +267,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
               <nav className="tree">
                 {pages.length ? renderNodes(null, 0) : <div className="tree-empty px-3">まだページがありません</div>}
               </nav>
-              {editing && (
+              {canAdd && (
                 <div className="card-footer p-1 dropdown" ref={addMenuRef}>
                   <button
                     type="button"
