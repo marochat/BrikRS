@@ -268,6 +268,234 @@ pub async fn all_threads(
     Ok(Json(list(&st.db, &acc, &boards, &q, false).await?))
 }
 
+// ---- スレッドの返信を範囲ごとに（長いスレッドで、見ている辺りの本文だけを読む） ----
+
+/// 返信を一度に返す数の既定と上限
+const REPLIES_DEFAULT: usize = 50;
+const REPLIES_MAX: usize = 200;
+/// 最初の NEW から読むとき、その前に付ける返信の数（話の流れが分かるように）
+const CONTEXT_BEFORE_NEW: usize = 2;
+
+/// スレッドの返信1件（番号を振る前）。parent はスレッドそのものへの返信なら None
+#[derive(Debug, Clone)]
+struct ReplyEntry {
+    id: i32,
+    parent: Option<i32>,
+    at: DateTime<Utc>,
+    by: Option<i32>,
+    draft: bool,
+}
+
+/// 番号を振った返信。reply_to は返信先の (番号, id)
+#[derive(Debug, PartialEq)]
+struct Numbered {
+    id: i32,
+    seq: usize,
+    reply_to: Option<(usize, i32)>,
+}
+
+/// 古い順（投稿日時、同じなら id の小さい順）に並べて、上から 1 始まりの番号を振る
+fn number_replies(mut entries: Vec<ReplyEntry>) -> (Vec<ReplyEntry>, Vec<Numbered>) {
+    entries.sort_by_key(|e| (e.at, e.id));
+    let seq: HashMap<i32, usize> = entries.iter().enumerate().map(|(i, e)| (e.id, i + 1)).collect();
+    let numbered = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| Numbered {
+            id: e.id,
+            seq: i + 1,
+            reply_to: e.parent.and_then(|p| seq.get(&p).map(|&s| (s, p))),
+        })
+        .collect();
+    (entries, numbered)
+}
+
+/// 読む範囲の指定
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Span {
+    /// 最新から
+    Last,
+    /// この返信より古い分
+    Before(i32),
+    /// この返信より新しい分
+    After(i32),
+    /// この返信の前後
+    Around(i32),
+    /// 開いたとき：この時刻より後の、他の人の・下書きでない最初の返信が最新の範囲より前にあれば、その少し前から。無ければ最新
+    Seen(DateTime<Utc>),
+}
+
+/// 古い順に並んだ返信のうち、読む範囲 [start, end)。基準の返信が無ければ None（見えない・無い返信）
+fn span_of(entries: &[ReplyEntry], span: Span, limit: usize, me: Option<i32>) -> Option<(usize, usize)> {
+    let n = entries.len();
+    let pos = |id: i32| entries.iter().position(|e| e.id == id);
+    let last = (n.saturating_sub(limit), n);
+    Some(match span {
+        Span::Last => last,
+        Span::Before(id) => {
+            let i = pos(id)?;
+            (i.saturating_sub(limit), i)
+        }
+        Span::After(id) => {
+            let i = pos(id)? + 1;
+            (i, (i + limit).min(n))
+        }
+        Span::Around(id) => {
+            let i = pos(id)?;
+            let start = i.saturating_sub(limit / 2);
+            let end = (start + limit).min(n);
+            (end.saturating_sub(limit), end)
+        }
+        Span::Seen(since) => {
+            let first = entries
+                .iter()
+                .position(|e| !e.draft && e.at > since && (me.is_none() || e.by != me));
+            match first {
+                Some(i) if i < last.0 => {
+                    let start = i.saturating_sub(CONTEXT_BEFORE_NEW);
+                    (start, (start + limit).min(n))
+                }
+                _ => last,
+            }
+        }
+    })
+}
+
+#[derive(Deserialize)]
+pub struct RepliesQuery {
+    before: Option<i32>,
+    after: Option<i32>,
+    around: Option<i32>,
+    /// 範囲の指定が無いときの開く位置（UNIX秒。前に開いた時刻から画面が決めた「NEW」の境目）
+    seen: Option<i64>,
+    limit: Option<usize>,
+}
+
+impl RepliesQuery {
+    fn span(&self) -> AppResult<Span> {
+        Ok(match (self.before, self.after, self.around) {
+            (Some(id), None, None) => Span::Before(id),
+            (None, Some(id), None) => Span::After(id),
+            (None, None, Some(id)) => Span::Around(id),
+            (None, None, None) => match self.seen {
+                Some(s) => Span::Seen(
+                    DateTime::from_timestamp(s, 0).ok_or_else(|| AppError::BadRequest("seen が不正です".into()))?,
+                ),
+                None => Span::Last,
+            },
+            _ => return Err(AppError::BadRequest("before・after・around はどれか1つだけ指定してください".into())),
+        })
+    }
+}
+
+/// 掲示板のスレッドの返信（古い順の一列）の一部：
+/// `{ total, items: [PageDetail + seq・reply_to・reply_to_id], has_before, has_after, interactions }`。
+/// 番号は見ている人に見える返信だけで振る（見えない返信と、その下の返信は数えない）。
+/// 掲示板の直下のページでなければ 404。基準の返信が見えない・無いときも 404
+pub async fn replies(
+    State(st): State<AppState>,
+    MaybeUser(cu): MaybeUser,
+    jar: CookieJar,
+    Path(id): Path<i32>,
+    Query(q): Query<RepliesQuery>,
+) -> AppResult<Json<Value>> {
+    let span = q.span()?;
+    let limit = q.limit.unwrap_or(REPLIES_DEFAULT).clamp(1, REPLIES_MAX);
+    let acc = Access::load(&st.db, cu.as_ref()).await?;
+    acc.ensure_visible(id)?;
+    let board_id = acc
+        .summary(id)
+        .and_then(|p| p.parent_id)
+        .filter(|b| acc.summary(*b).is_some_and(|b| b.layout == "board"))
+        .ok_or(AppError::NotFound)?;
+    // スレッドの下の見える返信（見えないページの下は、もともと hidden に入っている）
+    let hidden = acc.hidden();
+    let pairs: Vec<(i32, Option<i32>)> = acc
+        .all()
+        .iter()
+        .filter(|p| !hidden.contains(&p.id))
+        .map(|p| (p.id, p.parent_id))
+        .collect();
+    let ids: Vec<i32> = subtree_levels(&pairs, id).into_iter().skip(1).flatten().collect();
+    type ReplyRow = (i32, Option<i32>, DateTime<Utc>, Option<i32>, bool);
+    let rows: Vec<ReplyRow> = if ids.is_empty() {
+        vec![]
+    } else {
+        page::Entity::find()
+            .select_only()
+            .columns([
+                page::Column::Id,
+                page::Column::ParentId,
+                page::Column::CreatedAt,
+                page::Column::CreatedBy,
+                page::Column::IsDraft,
+            ])
+            .filter(page::Column::Id.is_in(ids))
+            .filter(page::Column::DeletedAt.is_null())
+            .into_tuple()
+            .all(&st.db)
+            .await?
+    };
+    let entries = rows
+        .into_iter()
+        .map(|(rid, parent, at, by, draft)| ReplyEntry {
+            id: rid,
+            parent: parent.filter(|&p| p != id),
+            at,
+            by,
+            draft,
+        })
+        .collect();
+    let (entries, numbered) = number_replies(entries);
+    let (start, end) =
+        span_of(&entries, span, limit, acc.viewer.user_id()).ok_or(AppError::NotFound)?;
+    let window = &numbered[start..end];
+    let models = if window.is_empty() {
+        vec![]
+    } else {
+        page::Entity::find()
+            .filter(page::Column::Id.is_in(window.iter().map(|w| w.id)))
+            .all(&st.db)
+            .await?
+    };
+    let mut by_id: HashMap<i32, PageDetail> = details(&st.db, models).await?.into_iter().map(|d| (d.id, d)).collect();
+    let items: Vec<Value> = window
+        .iter()
+        .filter_map(|w| {
+            let d = by_id.remove(&w.id)?;
+            let mut v = serde_json::to_value(d).ok()?;
+            let o = v.as_object_mut()?;
+            o.insert("seq".into(), json!(w.seq));
+            o.insert("reply_to".into(), json!(w.reply_to.map(|r| r.0)));
+            o.insert("reply_to_id".into(), json!(w.reply_to.map(|r| r.1)));
+            Some(v)
+        })
+        .collect();
+    // リアクション・ゲストコメントの件数：範囲の返信と、スレッドそのもの（コメントはスレッドそのものだけ）
+    let policy = match page::Entity::find_by_id(board_id).one(&st.db).await? {
+        Some(b) => interactions::policy_of(&st, &b),
+        None => interactions::Policy::default(),
+    };
+    let mut inter_ids = vec![id];
+    inter_ids.extend(window.iter().map(|w| w.id));
+    let inter = interactions::collect(
+        &st.db,
+        &jar,
+        policy,
+        &inter_ids,
+        &HashSet::from([id]),
+        &acc.hidden_from_guests(),
+    )
+    .await?;
+    Ok(Json(json!({
+        "total": numbered.len(),
+        "items": items,
+        "has_before": start > 0,
+        "has_after": end < numbered.len(),
+        "interactions": inter,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +589,56 @@ mod tests {
         let (p, more) = page_of(all(), Some((t(10), 1)), 2);
         assert_eq!(ids(&p), vec![5]);
         assert!(!more);
+    }
+
+    fn entry(id: i32, parent: Option<i32>, min: i64, by: i32) -> ReplyEntry {
+        ReplyEntry { id, parent, at: t(min), by: Some(by), draft: false }
+    }
+
+    #[test]
+    fn replies_are_numbered_oldest_first() {
+        // 13 と 12 は同じ時刻（id の小さい順）。14 は 12 への返信、15 は見えない返信への返信（返信先なし扱い）
+        let (_, n) = number_replies(vec![
+            entry(14, Some(12), 9, 1),
+            entry(12, None, 5, 1),
+            entry(13, None, 5, 2),
+            entry(11, None, 1, 2),
+            entry(15, Some(99), 10, 1),
+        ]);
+        let got: Vec<_> = n.iter().map(|x| (x.id, x.seq, x.reply_to)).collect();
+        assert_eq!(
+            got,
+            vec![(11, 1, None), (12, 2, None), (13, 3, None), (14, 4, Some((2, 12))), (15, 5, None)]
+        );
+    }
+
+    #[test]
+    fn reply_spans() {
+        // id 1..=10、1分ごと。user 1 が奇数、user 2 が偶数を書いた
+        let es: Vec<ReplyEntry> = (1..=10).map(|i| entry(i, None, i as i64, 2 - (i % 2))).collect();
+        let sp = |s, limit| span_of(&es, s, limit, Some(1));
+        assert_eq!(sp(Span::Last, 3), Some((7, 10)));
+        assert_eq!(sp(Span::Last, 50), Some((0, 10)));
+        assert_eq!(sp(Span::Before(8), 3), Some((4, 7)));
+        assert_eq!(sp(Span::Before(2), 3), Some((0, 1)));
+        assert_eq!(sp(Span::After(3), 3), Some((3, 6)));
+        assert_eq!(sp(Span::After(10), 3), Some((10, 10)));
+        assert_eq!(sp(Span::Around(5), 4), Some((2, 6)));
+        assert_eq!(sp(Span::Around(10), 4), Some((6, 10)));
+        assert_eq!(sp(Span::Around(1), 4), Some((0, 4)));
+        // 無い・見えない返信を基準にはできない
+        assert_eq!(sp(Span::Before(99), 3), None);
+        // 3分より後の他の人（user 2）の最初の返信は 4 → 2件前（2）から
+        assert_eq!(sp(Span::Seen(t(3)), 3), Some((1, 4)));
+        // 最初の NEW が最新の範囲に入っていれば最新
+        assert_eq!(sp(Span::Seen(t(8)), 3), Some((7, 10)));
+        // NEW が無ければ最新
+        assert_eq!(sp(Span::Seen(t(100)), 3), Some((7, 10)));
+        // ゲストは自分の分が無いので、境目の次の返信から
+        assert_eq!(span_of(&es, Span::Seen(t(2)), 3, None), Some((0, 3)));
+        // 下書きは NEW に数えない
+        let mut es2 = es.clone();
+        es2[3].draft = true;
+        assert_eq!(span_of(&es2, Span::Seen(t(3)), 3, Some(1)), Some((3, 6)));
     }
 }

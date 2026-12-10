@@ -2124,6 +2124,7 @@ async fn access_matrix() {
     check_board_unread(&w, &mut rep).await;
     check_board_owner_only(&w, &mut rep).await;
     check_site_mode(&w, &mut rep).await;
+    check_board_replies(&w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;
@@ -2134,5 +2135,94 @@ async fn access_matrix() {
         rep.failures.len(),
         rep.checks,
         rep.failures.join("\n")
+    );
+}
+
+/// 掲示板のスレッドの返信を範囲ごとに（/replies）：見えない返信は総数・番号・範囲に入らない
+async fn check_board_replies(w: &World, rep: &mut Report) {
+    let guest = w.c(Role::Guest);
+    let bd = w.create(Role::Admin, "掲示板（返信の範囲）", Vis::Public, None, "board", json!([])).await;
+    let plain = w.create(Role::Admin, "ふつうのページ（返信の範囲）", Vis::Public, None, "page", json!([])).await;
+    let body = |m: &str| World::content(m, None);
+    let th = w.create(Role::Owner, "長いスレッド", Vis::Public, Some(bd), "page", body("rp0")).await;
+    // a1 公開、a2 グループ（その下の a3 も見えるのはグループの人だけ）、a4 下書き（carol。その下の a5 も）、a6 は a1 への返信
+    let a1 = w.create(Role::Owner, "", Vis::Public, Some(th), "page", body("rp1")).await;
+    let a2 = w.create(Role::Insider, "", Vis::Group, Some(th), "page", body("rp2")).await;
+    let a3 = w.create(Role::Owner, "", Vis::Public, Some(a2), "page", body("rp3")).await;
+    let a4 = w.create(Role::Insider, "", Vis::Draft, Some(th), "page", body("rp4")).await;
+    let a5 = w.create(Role::Insider, "", Vis::Public, Some(a4), "page", body("rp5")).await;
+    let a6 = w.create(Role::Outsider, "", Vis::Public, Some(a1), "page", body("rp6")).await;
+    let order = [a1, a2, a3, a4, a5, a6];
+    let items = |v: &Value| -> Vec<(i32, i64)> {
+        v["items"]
+            .as_array()
+            .map(|a| a.iter().map(|x| (x["id"].as_i64().unwrap() as i32, x["seq"].as_i64().unwrap())).collect())
+            .unwrap_or_default()
+    };
+    for r in ROLES {
+        let c = w.c(r);
+        let group = matches!(r, Role::Insider | Role::Owner | Role::Admin);
+        let drafts = matches!(r, Role::Insider | Role::Admin);
+        let want: Vec<i32> = order
+            .iter()
+            .copied()
+            .filter(|&i| {
+                (i != a2 && i != a3 || group) && (i != a4 && i != a5 || drafts)
+            })
+            .collect();
+        let (st, v) = c.get(&format!("/api/pages/{th}/replies")).await;
+        rep.eq(format!("{r:?} 返信の範囲 取得"), st, 200);
+        let got = items(&v);
+        let want_seq: Vec<(i32, i64)> = want.iter().enumerate().map(|(i, &id)| (id, i as i64 + 1)).collect();
+        rep.eq(format!("{r:?} 返信の範囲 見える返信と番号"), got, want_seq.clone());
+        rep.eq(format!("{r:?} 返信の範囲 総数"), v["total"].as_i64(), Some(want.len() as i64));
+        let seq_of = |id: i32| want_seq.iter().find(|x| x.0 == id).map(|x| x.1);
+        let a6v = v["items"].as_array().unwrap().iter().find(|x| x["id"] == json!(a6)).cloned().unwrap_or_default();
+        rep.eq(
+            format!("{r:?} 返信の範囲 返信先"),
+            (a6v["reply_to"].as_i64(), a6v["reply_to_id"].as_i64()),
+            (seq_of(a1), Some(a1 as i64)),
+        );
+        // 最新の1件と、その前
+        let (_, v) = c.get(&format!("/api/pages/{th}/replies?limit=1")).await;
+        rep.eq(
+            format!("{r:?} 返信の範囲 最新の1件"),
+            (items(&v), v["has_before"].as_bool(), v["has_after"].as_bool()),
+            (vec![*want_seq.last().unwrap()], Some(true), Some(false)),
+        );
+        let (_, v) = c.get(&format!("/api/pages/{th}/replies?before={a6}")).await;
+        rep.eq(
+            format!("{r:?} 返信の範囲 前の分"),
+            items(&v),
+            want_seq[..want_seq.len() - 1].to_vec(),
+        );
+        let (_, v) = c.get(&format!("/api/pages/{th}/replies?after={a1}&limit=1")).await;
+        rep.eq(format!("{r:?} 返信の範囲 後の分"), (items(&v), v["has_before"].as_bool()), (vec![want_seq[1]], Some(true)));
+        // 見えない返信を基準にはできない（中身も位置も返さない）
+        if !group {
+            for q in [format!("around={a2}"), format!("before={a3}"), format!("after={a2}")] {
+                let (st, v) = c.get(&format!("/api/pages/{th}/replies?{q}")).await;
+                rep.eq(format!("{r:?} 返信の範囲 見えない返信の位置 {q}"), (st, v.get("items").is_some()), (404, false));
+            }
+        }
+    }
+    // 開く位置：ゲストは境目のあとの最初の返信から（その前の2件を付けるが、前が無い）
+    let (_, v) = guest.get(&format!("/api/pages/{th}/replies?seen=1&limit=1")).await;
+    rep.eq("Guest 返信の範囲 NEW から".into(), (items(&v), v["has_before"].as_bool()), (vec![(a1, 1)], Some(false)));
+    let (_, v) = guest.get(&format!("/api/pages/{th}/replies?seen=4000000000&limit=1")).await;
+    rep.eq("Guest 返信の範囲 NEW が無ければ最新".into(), items(&v), vec![(a6, 2)]);
+    // スレッドでないページ・指定の誤り
+    for (what, id) in [("返信", a1), ("掲示板", bd), ("ふつうのページ", plain)] {
+        let (st, _) = guest.get(&format!("/api/pages/{id}/replies")).await;
+        rep.eq(format!("返信の範囲 {what}は 404"), st, 404);
+    }
+    let (st, _) = guest.get(&format!("/api/pages/{th}/replies?before={a1}&after={a1}")).await;
+    rep.eq("返信の範囲 指定が2つ".into(), st, 400);
+    // スレッドの画面の /thread は、返信を読まずにスレッドそのものだけ
+    let (st, v) = guest.get(&format!("/api/pages/{th}/thread?replies=false")).await;
+    rep.eq(
+        "スレッドの画面 返信を読まない".into(),
+        (st, v["replies"].as_array().map(Vec::len), v["timeline"]["id"].as_i64()),
+        (200, Some(0), Some(bd as i64)),
     );
 }

@@ -74,6 +74,7 @@ pub fn router() -> Router<AppState> {
         .route("/pages/{id}/archive", get(pages::archive))
         .route("/pages/{id}/seen", put(pages::mark_seen))
         .route("/pages/{id}/thread", get(pages::thread))
+        .route("/pages/{id}/replies", get(pages::replies))
         .route("/pages/{id}/rows", get(pages::rows))
         .route("/pages/{id}/comments", get(comments::list).post(comments::create))
         .route(

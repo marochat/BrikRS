@@ -248,21 +248,22 @@ function PageBody({ id, inBoard }: { id: number; inBoard: boolean }) {
   }, [id, applyServerPage, loadBacklinks])
 
   // 祖先にタイムライン・掲示板があれば、このページはその投稿・返信
-  const inThread = ancestors(pages, id)
-    .slice(0, -1)
-    .some((c) => hasPosts(c.layout))
+  const chain = ancestors(pages, id)
+  const inThread = chain.slice(0, -1).some((c) => hasPosts(c.layout))
+  // 掲示板のスレッド（掲示板の直下）：返信は BoardThread が範囲ごとに読むので、/thread では読まない
+  const boardThreadRoot = chain.length >= 2 && chain[chain.length - 2].layout === 'board'
   useEffect(() => {
     setThread(null)
     if (!inThread) return
     let alive = true
     api
-      .thread(id)
+      .thread(id, !boardThreadRoot)
       .then((t) => alive && setThread(t))
       .catch(() => {})
     return () => {
       alive = false
     }
-  }, [id, inThread])
+  }, [id, inThread, boardThreadRoot])
   // 返信を開いたときは、元の投稿からの流れを上に出したうえで、このページの位置までスクロールする
   const hasAncestors = !!thread?.ancestors.length
   useEffect(() => {
@@ -726,32 +727,31 @@ function PageBody({ id, inBoard }: { id: number; inBoard: boolean }) {
             editable={editing}
             schemaEditable={editable}
           />
+        ) : inThread && boardThreadRoot ? (
+          // 掲示板のスレッドは、返信を古い順の一列で（返信・リアクションは BoardThread が範囲ごとに読む）
+          <section className="thread-page">
+            <h2>返信</h2>
+            <BoardThread key={id} id={id} />
+          </section>
         ) : inThread ? (
           thread && (
             <ThreadInteractions key={`replies-${id}`} id={id} thread={thread}>
               <section className="thread-page">
                 <h2>返信</h2>
-                {thread.timeline.layout === 'board' && thread.ancestors.length === 0 ? (
-                  // 掲示板のスレッドは、返信を古い順の一列で
-                  <BoardThread key={id} id={id} replies={thread.replies} />
-                ) : (
-                  <>
-                    {thread.timeline.layout === 'board' && (
-                      <p className="small">
-                        <a
-                          href={`${pagePath(thread.ancestors[0].id)}#reply-${id}`}
-                          onClick={(e) => (
-                            e.preventDefault(), navigate(`${pagePath(thread.ancestors[0].id)}#reply-${id}`)
-                          )}
-                        >
-                          スレッドの中で見る
-                        </a>
-                      </p>
-                    )}
-                    <Thread key={id} id={id} replies={thread.replies} alwaysOpen />
-                    {thread.replies.length === 0 && !editable && <p className="muted small">まだ返信はありません</p>}
-                  </>
+                {thread.timeline.layout === 'board' && (
+                  <p className="small">
+                    <a
+                      href={`${pagePath(thread.ancestors[0].id)}#reply-${id}`}
+                      onClick={(e) => (
+                        e.preventDefault(), navigate(`${pagePath(thread.ancestors[0].id)}#reply-${id}`)
+                      )}
+                    >
+                      スレッドの中で見る
+                    </a>
+                  </p>
                 )}
+                <Thread key={id} id={id} replies={thread.replies} alwaysOpen />
+                {thread.replies.length === 0 && !editable && <p className="muted small">まだ返信はありません</p>}
               </section>
             </ThreadInteractions>
           )

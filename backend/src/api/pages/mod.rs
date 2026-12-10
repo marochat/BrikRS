@@ -5,6 +5,7 @@
 //! - settings：ページの設定
 //! - database：データベースページの行
 //! - timeline：タイムライン・スレッド・月別アーカイブ
+//! - board：掲示板のスレッドの一覧と、スレッドの返信（範囲ごと）
 //! - activity：タイムラインの新着（最近の更新の欄・サイドバーの「新着 N」）
 //! - tree：移動・ゴミ箱へ移す
 
@@ -43,7 +44,7 @@ mod timeline;
 mod tree;
 
 pub use activity::{mark_seen, timeline_activity, timeline_unread};
-pub use board::{all_threads, threads};
+pub use board::{all_threads, replies, threads};
 pub use database::rows;
 pub(crate) use edit::replace_links;
 pub use edit::{CreateReq, PagePatch, apply_patch, backfill_index, create, create_page, update, update_page};

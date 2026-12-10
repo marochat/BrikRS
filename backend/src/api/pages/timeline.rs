@@ -210,6 +210,17 @@ async fn with_replies(
         .collect())
 }
 
+#[derive(Deserialize)]
+pub struct ThreadQuery {
+    /// false なら返信の木を返さない（replies は空。interactions もこのページの分だけ）
+    #[serde(default = "yes")]
+    replies: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
 /// タイムラインの投稿・返信のスレッド：所属するタイムライン、元の投稿から親までの投稿（古い順）、
 /// このページへの返信の木。タイムラインの配下でなければ 404
 pub async fn thread(
@@ -217,6 +228,7 @@ pub async fn thread(
     MaybeUser(cu): MaybeUser,
     jar: CookieJar,
     Path(id): Path<i32>,
+    Query(q): Query<ThreadQuery>,
 ) -> AppResult<Json<Value>> {
     let acc = Access::load(&st.db, cu.as_ref()).await?;
     let p = find_visible_page(&st.db, id, &acc).await?;
@@ -233,10 +245,15 @@ pub async fn thread(
     };
     // chain は近い順なので、元の投稿が先頭に来るよう逆に並べる
     ancestors.sort_by_key(|a| std::cmp::Reverse(chain.iter().position(|&c| c == a.id)));
-    let replies = with_replies(&st.db, &acc, vec![p])
-        .await?
-        .pop()
-        .map_or_else(Vec::new, |n| n.replies);
+    // 掲示板のスレッドの画面は、返信を /replies で範囲ごとに読むので、ここでは読まない
+    let replies = if q.replies {
+        with_replies(&st.db, &acc, vec![p])
+            .await?
+            .pop()
+            .map_or_else(Vec::new, |n| n.replies)
+    } else {
+        vec![]
+    };
     // このページと返信の件数（コメントは、このページがタイムラインの直下の投稿のときだけ）
     let mut ids = vec![id];
     collect_ids(&replies, &mut ids);

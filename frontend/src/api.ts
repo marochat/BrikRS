@@ -297,6 +297,28 @@ export type ThreadDetail = {
   interactions: Interactions
 }
 
+/** 掲示板のスレッドの返信1件（古い順の一列。番号は見えている返信だけで振る） */
+export type BoardReply = PageDetail & {
+  /** 上からの番号（1から） */
+  seq: number
+  /** 返信先の番号と id（スレッドそのものへの返信なら null） */
+  reply_to: number | null
+  reply_to_id: number | null
+}
+
+/** 掲示板のスレッドの返信の一部（/replies） */
+export type BoardReplies = {
+  /** 見える返信の数 */
+  total: number
+  items: BoardReply[]
+  has_before: boolean
+  has_after: boolean
+  interactions: Interactions
+}
+
+/** 返信を読む範囲：どれか1つ（無ければ最新から。seen は開いたときの NEW の境目、UNIX秒） */
+export type RepliesSpan = { before?: number; after?: number; around?: number; seen?: number }
+
 /** 月別アーカイブの1か月分（month は YYYY-MM） */
 export type ArchiveMonth = { month: string; count: number }
 
@@ -599,7 +621,16 @@ export const api = {
     return request<ThreadList>('GET', `/threads${q.size ? `?${q}` : ''}`)
   },
   /** タイムラインの投稿・返信のスレッド（タイムラインの配下でなければ 404） */
-  thread: (id: number) => request<ThreadDetail>('GET', `/pages/${id}/thread`),
+  /** スレッド。withReplies が false なら返信の木を読まない（掲示板のスレッドの画面は replies で読む） */
+  thread: (id: number, withReplies = true) =>
+    request<ThreadDetail>('GET', `/pages/${id}/thread${withReplies ? '' : '?replies=false'}`),
+  /** 掲示板のスレッドの返信を範囲ごとに（limit は既定 50、最大 200） */
+  replies: (id: number, span: RepliesSpan = {}, limit?: number) => {
+    const q = new URLSearchParams()
+    for (const [k, v] of Object.entries(span)) if (v !== undefined) q.set(k, String(v))
+    if (limit) q.set('limit', String(limit))
+    return request<BoardReplies>('GET', `/pages/${id}/replies${q.size ? `?${q}` : ''}`)
+  },
   /** タイムラインの月別アーカイブ（投稿のある月と件数、新しい月から） */
   archive: (id: number) =>
     request<ArchiveMonth[]>('GET', `/pages/${id}/archive?tz=${-new Date().getTimezoneOffset()}`),

@@ -1,27 +1,17 @@
-/** 掲示板のスレッドの一列表示：返信の木を古い順の一列にし、返信先を番号で示す */
+/** 掲示板のスレッドの一列表示：範囲ごとに読んだ返信の重ね合わせ・NEW の位置・引用 */
 
-import type { PostNode } from './api'
+import type { BoardReply } from './api'
 
-/** 一列にした返信。seq は上からの番号（1から）、replyTo は返信先の番号（スレッドそのものへの返信なら null） */
-export type FlatReply = PostNode & { seq: number; replyTo: number | null }
+/** 読み込み済みの返信に、新しく読んだ分を重ねる（id で重ね、新しく読んだ方の番号で上書き）。古い順（投稿日時、同じなら id） */
+export function mergeReplies(cur: BoardReply[], incoming: BoardReply[]): BoardReply[] {
+  const byId = new Map(cur.map((r) => [r.id, r]))
+  for (const r of incoming) byId.set(r.id, r)
+  return [...byId.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id)
+}
 
-/** 返信の木（スレッドの直下の返信の配列）を、投稿日時の古い順（同じなら id の小さい順）の一列にする */
-export function flattenReplies(replies: PostNode[]): FlatReply[] {
-  const all: { node: PostNode; parent: number | null }[] = []
-  const walk = (rs: PostNode[], parent: number | null) => {
-    for (const r of rs) {
-      all.push({ node: r, parent })
-      walk(r.replies, r.id)
-    }
-  }
-  walk(replies, null)
-  all.sort((a, b) => Date.parse(a.node.created_at) - Date.parse(b.node.created_at) || a.node.id - b.node.id)
-  const seqOf = new Map(all.map((x, i) => [x.node.id, i + 1]))
-  return all.map(({ node, parent }, i) => ({
-    ...node,
-    seq: i + 1,
-    replyTo: parent === null ? null : (seqOf.get(parent) ?? null),
-  }))
+/** 前に開いたあとの最初の返信（他の人の、下書きでない、since より後）。NEW の付く最初の返信 */
+export function firstNewReply(items: BoardReply[], since: number, me: number | null): BoardReply | undefined {
+  return items.find((r) => !r.is_draft && r.created_by_id !== me && Date.parse(r.created_at) > since)
 }
 
 type Node = { type?: unknown; text?: unknown; content?: unknown; children?: unknown }
@@ -33,19 +23,23 @@ function inlineText(content: unknown): string {
     .join('')
 }
 
-/** 引用する文：本文の文字だけを行ごとに（空の行は除く）、max 文字まで */
+/**
+ * 引用する文：本文の文字だけを、ブロックごとに改行して（空の行は除く）、max 文字まで。
+ * 引用元の中の引用（前の人の文）は入れない（引用を重ねると、誰の文か分からなくなるため）
+ */
 export function quoteText(blocks: unknown, max = 200): string {
   const lines: string[] = []
   const walk = (list: unknown) => {
     if (!Array.isArray(list)) return
     for (const b of list as Node[]) {
+      if (b?.type === 'quote') continue
       const t = inlineText(b?.content).trim()
       if (t) lines.push(t)
       walk(b?.children)
     }
   }
   walk(blocks)
-  const s = lines.join(' ')
+  const s = lines.join('\n')
   return [...s].length > max ? `${[...s].slice(0, max).join('')}…` : s
 }
 

@@ -2304,6 +2304,35 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
   padding: 10px 0 6px;
   border-bottom: 1px solid var(--bs-border-color);
   scroll-margin-top: 80px;
+  /* 長いスレッド：画面の外の返信は描くのを後回しにする（一度描いた高さは覚えておく） */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
+/* 長いスレッドの範囲の表示（全 N 件中 a〜b）と、前・後を読むボタン */
+.board-replies-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.board-replies-more {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0;
+}
+
+/* 「>> 番号」にマウスを乗せたときの返信先 */
+.board-reply-peek {
+  position: fixed;
+  z-index: 1050;
+  width: min(420px, calc(100vw - 16px));
+  max-height: 320px;
+  overflow: hidden;
+  padding: 8px 12px;
+  pointer-events: none;
 }
 
 .board-reply .timeline-post-head {
