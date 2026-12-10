@@ -3,6 +3,7 @@ import { api, type SearchHit } from '../api'
 import { displayTitle } from '../AppContext'
 import { navigate, pagePath } from '../router'
 import Modal from './Modal'
+import { isImeKey } from '../ime'
 
 const DEBOUNCE_MS = 200
 
@@ -64,6 +65,8 @@ export default function SearchDialog({ initialQuery = '', onClose }: { initialQu
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
+          // IME の変換中・確定のキー（矢印での候補選び、確定の Enter）は扱わない
+          if (isImeKey(e)) return
           if (e.key === 'ArrowDown') {
             e.preventDefault()
             setSelected((s) => Math.min(s + 1, hits.length - 1))

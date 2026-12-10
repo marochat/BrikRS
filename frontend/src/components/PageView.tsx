@@ -21,6 +21,7 @@ import TemplatePicker from './TemplatePicker'
 import { headingsOf, TOC_MIN_HEADINGS, type TocItem } from '../toc'
 import { registerFlush } from '../saves'
 import TocList from './TocList'
+import { isImeKey } from '../ime'
 
 // BlockNote は大きいので、編集できる人にだけ後から読み込む（閲覧は BlockView で描画）
 const Editor = lazy(() => import('./Editor'))
@@ -662,7 +663,8 @@ function PageBody({ id, inBoard }: { id: number; inBoard: boolean }) {
             maxLength={255}
             onChange={(e) => changeTitle(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              // タイトルで Enter を押したら本文へ（IME の確定は除く）
+              if (e.key === 'Enter' && !isImeKey(e)) {
                 e.preventDefault()
                 document.querySelector<HTMLElement>('.bn-editor')?.focus()
               }

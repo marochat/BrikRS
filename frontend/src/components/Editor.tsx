@@ -53,6 +53,7 @@ import { Tweet } from './Tweet'
 import TweetDialog from './TweetDialog'
 import { YouTube } from './YouTube'
 import YouTubeDialog from './YouTubeDialog'
+import { isImeKey } from '../ime'
 
 const schema = BlockNoteSchema.create({
   blockSpecs: { ...defaultBlockSpecs, image: WrapImage, table: BorderlessTable, bookmark: Bookmark(), linkCard: LinkCard(), formula: Formula(), youtube: YouTube(), gist: Gist(), tweet: Tweet(), googleMap: GoogleMap() },
@@ -594,7 +595,7 @@ export function QuickPost({
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
               // タイトルで Enter を押したら本文へ（IME の確定は除く）
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && !(e.ctrlKey || e.metaKey)) {
+              if (e.key === 'Enter' && !isImeKey(e) && !(e.ctrlKey || e.metaKey)) {
                 e.preventDefault()
                 editor.focus()
               }
