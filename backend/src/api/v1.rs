@@ -25,7 +25,7 @@ use super::{
 use crate::{
     AppState,
     access::{self, Access, Scope},
-    apitoken::TokenUser,
+    apitoken::{IdentityUser, TokenUser},
     entity::page,
     error::{AppError, AppResult},
     markdown, pagemd,
@@ -63,12 +63,16 @@ fn markdown_response(md: String) -> Response {
 }
 
 /// トークンの持ち主と権限（トークンが使えるかの確かめ用）
-pub async fn me(tu: TokenUser) -> AppResult<Json<Value>> {
+/// トークンの持ち主。identity のトークン（子の BrikRS の「親の管理者でログイン」）でも読める。
+/// avatar_url は、PUBLIC_URL があれば絶対 URL（子の画面から読むため）
+pub async fn me(IdentityUser(tu): IdentityUser) -> AppResult<Json<Value>> {
+    let base = std::env::var("PUBLIC_URL").map(|u| u.trim().trim_end_matches('/').to_string()).unwrap_or_default();
     Ok(Json(json!({
         "id": tu.user.id,
         "username": tu.user.username,
         "display_name": tu.user.display_name,
         "is_admin": tu.user.is_admin,
+        "avatar_url": tu.user.avatar_url().map(|u| format!("{base}{u}")),
         "token": { "name": tu.token.name, "scope": tu.token.scope, "expires_at": tu.token.expires_at },
     })))
 }

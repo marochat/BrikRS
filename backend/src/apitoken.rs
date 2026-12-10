@@ -5,6 +5,7 @@
 //!   Cookie のセッションとトークンを両方付けた要求は断る（どちらの権限で動いたかを曖昧にしない）
 //! - 権限は「そのユーザーの権限」と「トークンの権限（read / post / write）」の両方を満たす範囲。
 //!   read のトークンは GET だけ。post は読み取りと新規作成・返信だけ（上書き・移動・ゴミ箱は 403。無人の自動投稿向け）。/api/v1/ には管理画面の API が無いので、管理者のトークンでも管理の操作はできない
+//! - identity のトークン（OAuth の子の BrikRS 用）は /api/v1/me だけ（IdentityUser）。ほかの /api/v1/ と /mcp は 403
 //! - 回数制限：トークンごと（既定 1分に120回）と、認証の失敗を IP ごと（既定 15分に20回）
 
 use std::{
@@ -33,7 +34,12 @@ pub const PREFIX: &str = "brk_";
 pub const READ: &str = "read";
 pub const POST: &str = "post";
 pub const WRITE: &str = "write";
+/// 本人の確認だけ（/api/v1/me だけを読める）。OAuth のクライアント（子の BrikRS）用で、手で作るトークンには無い
+pub const IDENTITY: &str = "identity";
+/// 手で作るトークンの権限
 pub const SCOPES: &[&str] = &[READ, POST, WRITE];
+/// OAuth で許せる権限（狭い順）
+pub const OAUTH_SCOPES: &[&str] = &[IDENTITY, READ, POST, WRITE];
 
 /// 新しいトークン（`brk_` ＋ 64桁の16進数）
 pub fn new_token() -> String {
@@ -79,15 +85,32 @@ impl FromRequestParts<AppState> for TokenUser {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
+        let IdentityUser(tu) = IdentityUser::from_request_parts(parts, state).await?;
+        // identity のトークンで使えるのは /api/v1/me（IdentityUser）だけ
+        if tu.token.scope == IDENTITY {
+            return Err(AppError::Forbidden);
+        }
+        Ok(tu)
+    }
+}
+
+/// どの権限のトークンでもよい要求（/api/v1/me だけで使う。identity のトークンも通す）。
+/// read・identity は GET だけ
+pub struct IdentityUser(pub TokenUser);
+
+impl FromRequestParts<AppState> for IdentityUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
         let tu = match parts.extensions.remove::<PreAuthenticated>() {
             Some(PreAuthenticated(tu)) => tu,
             None => authenticate(parts, state).await?,
         };
-        // read は GET だけ。post・write は書き込みもできる（post で使えるのは新規作成だけ。各ハンドラーで require_write）
+        // read・identity は GET だけ。post・write は書き込みもできる（post で使えるのは新規作成だけ。各ハンドラーで require_write）
         if !matches!(parts.method, Method::GET | Method::HEAD) && !matches!(tu.token.scope.as_str(), POST | WRITE) {
             return Err(AppError::Forbidden);
         }
-        Ok(tu)
+        Ok(IdentityUser(tu))
     }
 }
 

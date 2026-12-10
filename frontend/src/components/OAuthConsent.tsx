@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { api, ApiError, SCOPE_LABELS, type ApiTokenScope, type OAuthAuthorizeInfo } from '../api'
+import { api, ApiError, SCOPE_LABELS, type OAuthAuthorizeInfo, type OAuthScope } from '../api'
 import { useApp } from '../AppContext'
 
-const SCOPE_NOTES: Record<ApiTokenScope, string> = {
+const SCOPE_NOTES: Record<OAuthScope, string> = {
+  identity: 'ユーザー名・表示名・アイコンと、管理者かどうかだけ（ページは読めない）',
   read: 'ページを読むだけ',
   post: '読むのと、新しいページ・投稿の作成と返信（上書き・移動・ゴミ箱はできない）',
   write: '上書き・移動・ゴミ箱もできる',
@@ -11,7 +12,8 @@ const SCOPE_NOTES: Record<ApiTokenScope, string> = {
 /**
  * OAuth の同意画面（/oauth/authorize）。claude.ai・Gemini のコネクタをつなぐときに開く。
  * 誰として（自分か、管理者なら API 専用ユーザー）・どの権限で許可するかを選び、現在のパスワードで確かめる。
- * 許可・拒否したら、サーバーが返した戻り先の URL へ移る（フォームの送信で外へ移ると CSP の form-action に止められるので、fetch の後に移る）
+ * 許可・拒否したら、サーバーが返した戻り先の URL へ移る（フォームの送信で外へ移ると CSP の form-action に止められるので、fetch の後に移る）。
+ * 信頼済みのクライアント（子の BrikRS）は同意を出さずに、本人として「本人の確認だけ」を許可してすぐ戻る
  */
 export default function OAuthConsent() {
   const { me } = useApp()
@@ -19,7 +21,7 @@ export default function OAuthConsent() {
   const params = useMemo(() => Object.fromEntries(new URLSearchParams(query)), [query])
   const [info, setInfo] = useState<OAuthAuthorizeInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [scope, setScope] = useState<ApiTokenScope>('post')
+  const [scope, setScope] = useState<OAuthScope>('post')
   const [userId, setUserId] = useState<number | null>(null)
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -31,12 +33,18 @@ export default function OAuthConsent() {
       .then((r) => {
         // 要求に問題があり、戻り先へ返すように言われた
         if ('redirect' in r) return location.replace(r.redirect)
+        if (r.trusted) {
+          // 信頼済み：本人として、そのまま許可して戻る（パスワードは要らない）
+          return api
+            .oauthApprove(params, { grant_scope: r.scope, user_id: me.id })
+            .then((a) => location.replace(a.redirect))
+        }
         setInfo(r)
         setScope(r.scope)
         setUserId(r.users[0]?.id ?? null)
       })
       .catch((e) => setError((e as Error).message))
-  }, [me, query])
+  }, [me, query, params])
 
   if (!me) {
     const next = encodeURIComponent(`/oauth/authorize?${query}`)

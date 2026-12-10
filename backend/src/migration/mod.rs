@@ -20,6 +20,7 @@ mod m20261207_000001_publish_at;
 mod m20261208_000001_avatars;
 mod m20261208_000002_timeline_reads;
 mod m20261209_000001_owner_edit_only;
+mod m20261210_000001_oauth_trusted;
 
 pub struct Migrator;
 
@@ -47,6 +48,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261208_000001_avatars::Migration),
             Box::new(m20261208_000002_timeline_reads::Migration),
             Box::new(m20261209_000001_owner_edit_only::Migration),
+            Box::new(m20261210_000001_oauth_trusted::Migration),
         ]
     }
 }

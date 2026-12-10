@@ -115,6 +115,8 @@ fn http_config() -> StreamableHttpServerConfig {
 async fn authenticate(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let (mut parts, body) = req.into_parts();
     match apitoken::authenticate(&parts, &state).await {
+        // identity のトークン（子の BrikRS の本人確認用）では /mcp を使えない
+        Ok(tu) if tu.token.scope == apitoken::IDENTITY => AppError::Forbidden.into_response(),
         Ok(tu) => {
             parts.extensions.insert(Caller(Arc::new(tu)));
             next.run(Request::from_parts(parts, body)).await

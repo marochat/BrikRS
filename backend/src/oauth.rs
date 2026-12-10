@@ -1,6 +1,8 @@
 //! OAuth 2.1 の認可サーバー。claude.ai・Gemini のコネクタから /mcp を使うため（ROADMAP 4-3）。
 //!
-//! - 使えるのは /mcp が有効（MCP_ENABLED）で、PUBLIC_URL があるときだけ（issuer・戻り先の URL を組み立てるため）
+//! - 使えるのは、/mcp が有効（MCP_ENABLED）か OAUTH_ENABLED で、PUBLIC_URL があるときだけ（issuer・戻り先の URL を組み立てるため）。
+//!   OAUTH_ENABLED は、/mcp を使わずに子の BrikRS の「親の管理者でログイン」だけに使うとき（ROADMAP 段階7）
+//! - 権限は identity（/api/v1/me だけ。子の BrikRS 用）・read・post・write。信頼済みのクライアント（identity だけ）は同意画面を省く
 //! - クライアントは管理画面で事前に登録する（動的登録・CIMD は無い）。戻り先の URI は完全一致で比べる
 //! - 認可コード＋PKCE（S256 だけ）。コードはメモリに持ち、5分・1回だけ。2回目に使われたら、1回目で出したトークンを失効させる
 //! - 発行するのは今の API トークンと同じ形（brk_…、api_tokens の1行）。アクセストークンは1時間、
@@ -30,7 +32,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     AppState,
-    apitoken::{self, POST, READ, WRITE},
+    apitoken::{self, IDENTITY, OAUTH_SCOPES, POST, READ, WRITE},
     auth::{client_ip, constant_time_eq, random_token, sha256_hex},
     entity::{api_token, oauth_client, user},
     error::{AppError, AppResult},
@@ -48,9 +50,14 @@ pub const REFRESH_PREFIX: &str = "brr_";
 
 // ---------- 使えるか・URL ----------
 
-/// issuer（PUBLIC_URL の末尾の / を除いたもの）。/mcp が無効か、PUBLIC_URL が無ければ None（OAuth は使えない）
+/// OAuth を使う設定か（/mcp が有効か、OAUTH_ENABLED）
+fn enabled() -> bool {
+    crate::mcp::enabled() || crate::env_flag("OAUTH_ENABLED")
+}
+
+/// issuer（PUBLIC_URL の末尾の / を除いたもの）。OAuth を使わない設定か、PUBLIC_URL が無ければ None（OAuth は使えない）
 pub fn issuer() -> Option<String> {
-    if !crate::mcp::enabled() {
+    if !enabled() {
         return None;
     }
     let u = url::Url::parse(std::env::var("PUBLIC_URL").ok()?.trim()).ok()?;
@@ -60,15 +67,18 @@ pub fn issuer() -> Option<String> {
     Some(u.as_str().trim_end_matches('/').to_string())
 }
 
-/// /mcp の 401 で WWW-Authenticate に入れる、資源のメタデータの URL（RFC 9728）
+/// /mcp の 401 で WWW-Authenticate に入れる、資源のメタデータの URL（RFC 9728）。/mcp が無効なら None
 pub fn resource_metadata_url() -> Option<String> {
-    issuer().map(|i| format!("{i}/.well-known/oauth-protected-resource/mcp"))
+    issuer().filter(|_| crate::mcp::enabled()).map(|i| format!("{i}/.well-known/oauth-protected-resource/mcp"))
 }
 
 pub fn log_config() {
-    match (crate::mcp::enabled(), issuer()) {
+    match (enabled(), issuer()) {
         (true, Some(i)) => tracing::info!("OAuth：有効（issuer {i}）。クライアントは管理画面で登録します"),
-        (true, None) => tracing::warn!("OAuth：PUBLIC_URL が無いので使えません（/mcp は API トークンだけで使えます）"),
+        (true, None) if crate::mcp::enabled() => {
+            tracing::warn!("OAuth：PUBLIC_URL が無いので使えません（/mcp は API トークンだけで使えます）")
+        }
+        (true, None) => tracing::warn!("OAuth：PUBLIC_URL が無いので使えません（OAUTH_ENABLED は無視します）"),
         _ => {}
     }
 }
@@ -77,9 +87,10 @@ pub fn log_config() {
 
 fn rank(scope: &str) -> Option<u8> {
     match scope {
-        READ => Some(0),
-        POST => Some(1),
-        WRITE => Some(2),
+        IDENTITY => Some(0),
+        READ => Some(1),
+        POST => Some(2),
+        WRITE => Some(3),
         _ => None,
     }
 }
@@ -91,14 +102,14 @@ pub fn narrower<'a>(a: &'a str, b: &'a str) -> &'a str {
 
 /// max 以下の権限（狭い順）
 pub fn scopes_up_to(max: &str) -> Vec<&'static str> {
-    apitoken::SCOPES.iter().copied().filter(|s| rank(s) <= rank(max)).collect()
+    OAUTH_SCOPES.iter().copied().filter(|s| rank(s) <= rank(max)).collect()
 }
 
 /// 要求の scope（空白区切り）から、知っている権限のうち最も広いもの。知っているものが無ければ None
 fn requested_scope(s: Option<&str>) -> Option<&'static str> {
     s.unwrap_or("")
         .split_whitespace()
-        .filter_map(|t| apitoken::SCOPES.iter().copied().find(|k| *k == t))
+        .filter_map(|t| OAUTH_SCOPES.iter().copied().find(|k| *k == t))
         .max_by_key(|k| rank(k))
 }
 
@@ -205,12 +216,13 @@ pub async fn check_authorize(st: &AppState, p: &AuthorizeParams) -> Result<Autho
     }
     if let Some(r) = p.resource.as_deref().filter(|r| !r.is_empty()) {
         let r = r.trim_end_matches('/');
-        if r != format!("{issuer}/mcp") && r != issuer {
+        let mcp = crate::mcp::enabled() && r == format!("{issuer}/mcp");
+        if !mcp && r != issuer {
             return Err(back("invalid_target", "resource がこのサーバーの /mcp ではありません"));
         }
     }
     let default_scope = narrower(requested_scope(p.scope.as_deref()).unwrap_or(POST), &client.max_scope);
-    let default_scope = apitoken::SCOPES.iter().copied().find(|s| *s == default_scope).unwrap_or(READ);
+    let default_scope = OAUTH_SCOPES.iter().copied().find(|s| *s == default_scope).unwrap_or(IDENTITY);
     Ok(Authorize { client, redirect_uri, state, code_challenge: challenge, default_scope })
 }
 
@@ -269,7 +281,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn resource_metadata() -> AppResult<Json<Value>> {
-    let issuer = issuer().ok_or(AppError::NotFound)?;
+    let issuer = issuer().filter(|_| crate::mcp::enabled()).ok_or(AppError::NotFound)?;
     Ok(Json(json!({
         "resource": format!("{issuer}/mcp"),
         "authorization_servers": [issuer],
@@ -289,7 +301,7 @@ async fn server_metadata() -> AppResult<Json<Value>> {
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
-        "scopes_supported": apitoken::SCOPES,
+        "scopes_supported": OAUTH_SCOPES,
         "authorization_response_iss_parameter_supported": true,
     })))
 }
@@ -585,7 +597,10 @@ mod tests {
         assert_eq!(requested_scope(None), None);
         assert_eq!(narrower(WRITE, POST), POST);
         assert_eq!(narrower(READ, WRITE), READ);
-        assert_eq!(scopes_up_to(POST), vec![READ, POST]);
+        assert_eq!(scopes_up_to(POST), vec![IDENTITY, READ, POST]);
+        assert_eq!(scopes_up_to(IDENTITY), vec![IDENTITY]);
+        assert_eq!(requested_scope(Some("identity")), Some(IDENTITY));
+        assert_eq!(narrower(IDENTITY, READ), IDENTITY);
     }
 
     #[test]

@@ -485,10 +485,20 @@
   - 親が止まっていても、子だけの管理者（上の項目）で子を管理できる。子だけの管理者がいない子でも、CLI の `create-admin` で作れる
 - **進める順**
   - **7-0 子を立ち上げる（コードの変更なし）**：2つ目のインスタンスを今のイメージのまま立て、`site_mode` で掲示板などにする。README に、1台で複数の BrikRS を動かす compose の例（DB 名・PUBLIC_URL・アップロードのボリュームを分ける）を書く
+    - **実施**（2026-12-10）：README「複数の BrikRS を動かす」と `deploy/compose.multi.example.yml`（wiki と bbs の2つ。DB・PUBLIC_URL・./data・TOTP_ISSUER を分ける）。`compose.example.yml` に `OAUTH_ENABLED`
   - **7-1 親：子をクライアントとして登録できるように**
     - scope `identity`（`/api/v1/me` だけを読める。今の最小の `read` でもページが読めるので新しく足す。`/api/v1/me` はすでに id・ユーザー名・表示名・`is_admin` を返す）
     - クライアントの「信頼済み」の印（管理者だけが付けられる）：同意画面（毎回パスワードを求める）を省き、親にログインしていればそのまま戻る。子へのログインのたびにパスワードの入力が2回になるのを避ける
     - 管理画面の「OAuth クライアント」で、子の戻り先（`https://子/auth/parent/callback`）を登録する
+    - **実施**（2026-12-10）
+      - 設計の判断
+        - **`OAUTH_ENABLED`**：OAuth は今まで `/mcp`（`MCP_ENABLED`）とひとまとまりだった。親で `/mcp` を使わないこともあるので、`MCP_ENABLED` か `OAUTH_ENABLED` のどちらかで OAuth を使えるようにした（どちらも `PUBLIC_URL` は要る）。`/mcp` が無効なら、資源のメタデータ（`/.well-known/oauth-protected-resource`）は 404、`resource` に `/mcp` は指定できない
+        - **identity は一番狭い権限**（identity < read < post < write）。トークンの判定（`apitoken.rs`）で、identity のトークンは `/api/v1/me`（新しい `IdentityUser`）だけ、ほかの `/api/v1/` と `/mcp` は 403。手で作るトークンには identity を出さない（使い道が無い）
+        - **信頼済みにできるのは、最大の権限が identity のクライアントだけ**（管理画面で断る）。同意画面を省くので、ページを読み書きできるトークンを黙って出さないように。信頼済みでも、同意の API は Cookie＋CSRF ヘッダー（AuthUser）のまま。許可するのは本人だけ（API 専用ユーザーとしては不可）、パスワードは求めない
+        - `/api/v1/me` に `avatar_url`（PUBLIC_URL があれば絶対 URL）を足した
+      - マイグレーション m20261210：`oauth_clients.trusted`
+      - 画面：同意画面は信頼済みなら同意を出さずに許可して戻る。管理画面の「OAuth」に「本人の確認だけ」の権限と「信頼済み」の印
+      - 結合テスト（4105 → 4132 件）：identity のトークンで `/api/v1/me` だけ（ページ・最近の更新・`/mcp` は 403）、信頼済みでないクライアントはパスワードが要る、read のクライアントは信頼済みにできない、手で作るトークンに identity は無い。`OAUTH_ENABLED` だけのサーバーで、メタデータ・資源のメタデータが無いこと・信頼済みの許可（本人だけ、CSRF は要る、identity より広い権限は不可）・`is_admin` が分かる・リフレッシュしても identity のまま・信頼済みを外すとパスワードが要る
   - **7-2 子：「親の管理者でログイン」**
     - 環境変数：親の URL・クライアント ID・secret（無ければこの機能は出ない）
     - ログイン画面に「（親のホスト名）の管理者でログイン」。認可コード＋PKCE → トークンに替え → `/api/v1/me` → `is_admin` でなければ断る → 子の users に作る・紐づける → 子のセッション

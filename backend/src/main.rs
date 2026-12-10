@@ -371,7 +371,7 @@ async fn serve() -> anyhow::Result<()> {
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
         // MCP（HTTP）。本文の上限は rmcp が持つ
         .merge(mcp::routes(&state))
-        // OAuth のメタデータと /oauth/token（/mcp が有効で PUBLIC_URL があるときだけ。無ければ 404）
+        // OAuth のメタデータと /oauth/token（/mcp が有効か OAUTH_ENABLED で、PUBLIC_URL があるときだけ。無ければ 404）
         .merge(oauth::routes());
 
     // アイコン：サイトごとの置き場所（BRANDING_DIR）にあればそれを、無ければ同梱のものを返す

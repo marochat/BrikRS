@@ -438,9 +438,12 @@ function applySession(s: Session): User | null {
 
 /** API トークン（/api/v1/ 用）。トークンそのものは作ったときに一度だけ返る */
 export type ApiTokenScope = 'read' | 'post' | 'write'
+/** OAuth で許せる権限。identity は本人の確認だけ（/api/v1/me だけ。子の BrikRS の「親の管理者でログイン」用） */
+export type OAuthScope = 'identity' | ApiTokenScope
 
 /** トークンの権限の表示名 */
-export const SCOPE_LABELS: Record<ApiTokenScope, string> = {
+export const SCOPE_LABELS: Record<OAuthScope, string> = {
+  identity: '本人の確認だけ',
   read: '読み取り',
   post: '投稿だけ',
   write: '書き込み',
@@ -448,7 +451,7 @@ export const SCOPE_LABELS: Record<ApiTokenScope, string> = {
 export type ApiToken = {
   id: number
   name: string
-  scope: ApiTokenScope
+  scope: OAuthScope
   created_at: string
   last_used_at: string | null
   expires_at: string | null
@@ -459,8 +462,10 @@ export type ApiToken = {
 export type OAuthAuthorizeInfo = {
   client_name: string
   redirect_host: string
-  scopes: ApiTokenScope[]
-  scope: ApiTokenScope
+  /** 信頼済みのクライアント：同意画面を出さずに、本人として identity で許可する */
+  trusted: boolean
+  scopes: OAuthScope[]
+  scope: OAuthScope
   users: { id: number; label: string }[]
 }
 export type OAuthClient = {
@@ -468,12 +473,14 @@ export type OAuthClient = {
   client_id: string
   name: string
   redirect_uris: string[]
-  max_scope: ApiTokenScope
+  max_scope: OAuthScope
   created_at: string
   disabled_at: string | null
+  /** 信頼済み（同意画面を省く。権限が identity のときだけ） */
+  trusted: boolean
   active_tokens: number
 }
-export type OAuthClientReq = { name: string; redirect_uris: string[]; max_scope: ApiTokenScope }
+export type OAuthClientReq = { name: string; redirect_uris: string[]; max_scope: OAuthScope; trusted: boolean }
 
 export const api = {
   me: async () => applySession(await request<Session>('GET', '/me')),
@@ -516,7 +523,7 @@ export const api = {
 
   // OAuth の同意画面（params は /oauth/authorize のクエリをそのまま）。redirect が返ったら、そこへ移る
   oauthAuthorize: (query: string) => request<OAuthAuthorizeInfo | { redirect: string }>('GET', `/oauth/authorize?${query}`),
-  oauthApprove: (params: Record<string, string>, req: { grant_scope: ApiTokenScope; user_id: number; password: string }) =>
+  oauthApprove: (params: Record<string, string>, req: { grant_scope: OAuthScope; user_id: number; password?: string }) =>
     request<{ redirect: string }>('POST', '/oauth/approve', { ...params, ...req }),
   oauthDeny: (params: Record<string, string>) => request<{ redirect: string }>('POST', '/oauth/deny', params),
   // 管理画面：OAuth クライアント

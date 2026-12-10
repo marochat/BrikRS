@@ -1,0 +1,47 @@
+# 1台のサーバーで BrikRS を2つ（以上）動かすときのひな形（README「複数の BrikRS を動かす」）。
+# イメージは同じものを使い、インスタンスごとに次を分ける：
+# - データベース（同じ MariaDB サーバーに、wiki・bbs のように別の DB とユーザーを作る。.env も分ける）
+# - PUBLIC_URL（ホスト名。リバースプロキシでそれぞれのコンテナの 8080 番へ中継する）
+# - ./data（アップロード画像・サイトのアイコン）。事前に sudo chown -R 65532:65532 wiki-data bbs-data
+# ログインの Cookie はホスト名ごとなので、同じブラウザで両方にログインしても混ざらない。
+# 親（wiki）の管理者で子（bbs）にもログインさせるには、親で OAuth を使えるようにする（MCP_ENABLED か OAUTH_ENABLED）
+services:
+  brikrs_wiki:
+    image: brikrs:${BRIKRS_TAG:-latest}
+    container_name: brikrs_wiki
+    env_file: .env.wiki     # DATABASE_URL=mysql://brikrs_wiki:<password>@<MariaDB のホスト名>:3306/brikrs_wiki
+    environment:
+      PUBLIC_URL: https://wiki.example.org
+      SITE_NAME: Wiki
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
+      TOTP_ISSUER: Wiki       # 認証アプリでインスタンスを見分けられるように、それぞれ別の名前にする
+      # OAUTH_ENABLED: "true" # 親として子の管理者ログインを受け付ける（/mcp も使うなら MCP_ENABLED だけでよい）
+    volumes:
+      - ./wiki-data:/data
+    networks:
+      - proxy
+    mem_limit: 128m
+    restart: unless-stopped
+
+  brikrs_bbs:
+    image: brikrs:${BRIKRS_TAG:-latest}
+    container_name: brikrs_bbs
+    env_file: .env.bbs      # DATABASE_URL=mysql://brikrs_bbs:<password>@<MariaDB のホスト名>:3306/brikrs_bbs
+    environment:
+      PUBLIC_URL: https://bbs.example.org
+      SITE_NAME: BBS          # サイトの形（wiki / 掲示板）は、起動後に管理画面の「サイト」で選ぶ
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
+      TOTP_ISSUER: BBS
+      SEED_SAMPLES: "false"   # 掲示板専用なら、wiki のサンプルページは要らない
+    volumes:
+      - ./bbs-data:/data
+    networks:
+      - proxy
+    mem_limit: 128m
+    restart: unless-stopped
+
+networks:
+  proxy:
+    external: true

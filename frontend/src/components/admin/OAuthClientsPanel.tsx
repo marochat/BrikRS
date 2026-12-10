@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, SCOPE_LABELS, type ApiTokenScope, type OAuthClient } from '../../api'
+import { api, SCOPE_LABELS, type OAuthClient, type OAuthScope } from '../../api'
 
 const CLAUDE_REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
 
-type Draft = { name: string; uris: string; max_scope: ApiTokenScope }
-const EMPTY: Draft = { name: '', uris: '', max_scope: 'post' }
+type Draft = { name: string; uris: string; max_scope: OAuthScope; trusted: boolean }
+const EMPTY: Draft = { name: '', uris: '', max_scope: 'post', trusted: false }
 
 const uriList = (s: string) =>
   s
@@ -13,7 +13,7 @@ const uriList = (s: string) =>
     .filter(Boolean)
 
 /**
- * 管理画面の「OAuth」タブ：claude.ai・Gemini のコネクタ用のクライアントの登録（事前登録。動的登録は無い）。
+ * 管理画面の「OAuth」タブ：claude.ai・Gemini のコネクタ、子の BrikRS（親の管理者でログイン）用のクライアントの登録（事前登録。動的登録は無い）。
  * 作ったときに出る client ID と secret を、コネクタの詳細設定に入れる。戻り先の URI は完全一致で比べる
  */
 export default function OAuthClientsPanel() {
@@ -50,7 +50,12 @@ export default function OAuthClientsPanel() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const req = { name: draft.name, redirect_uris: uriList(draft.uris), max_scope: draft.max_scope }
+    const req = {
+      name: draft.name,
+      redirect_uris: uriList(draft.uris),
+      max_scope: draft.max_scope,
+      trusted: draft.trusted && draft.max_scope === 'identity',
+    }
     if (editing === null) {
       const ok = await run(async () => {
         const c = await api.createOAuthClient(req)
@@ -70,7 +75,7 @@ export default function OAuthClientsPanel() {
   const startEdit = (c: OAuthClient) => {
     setEditing(c.id)
     setCreated(null)
-    setDraft({ name: c.name, uris: c.redirect_uris.join('\n'), max_scope: c.max_scope })
+    setDraft({ name: c.name, uris: c.redirect_uris.join('\n'), max_scope: c.max_scope, trusted: c.trusted })
   }
 
   const toggle = (c: OAuthClient) => {
@@ -78,7 +83,13 @@ export default function OAuthClientsPanel() {
     if (disabling && !confirm(`「${c.name}」を無効にしますか？\n\nこのクライアントで発行したトークン（${c.active_tokens} 個）はすべて失効し、有効に戻しても使えません。`))
       return
     run(() =>
-      api.updateOAuthClient(c.id, { name: c.name, redirect_uris: c.redirect_uris, max_scope: c.max_scope, disabled: disabling }),
+      api.updateOAuthClient(c.id, {
+        name: c.name,
+        redirect_uris: c.redirect_uris,
+        max_scope: c.max_scope,
+        trusted: c.trusted,
+        disabled: disabling,
+      }),
     )
   }
 
@@ -95,6 +106,12 @@ export default function OAuthClientsPanel() {
         が要る）。ここで作った client ID と secret を、コネクタの詳細設定に入れます。戻り先の URI は、claude.ai なら{' '}
         <code>{CLAUDE_REDIRECT}</code>、Gemini はコネクタの詳細設定の「Copy redirect URI」で写したもの（アカウントごとに違う）です。
         つなぐときは、BrikRS の同意画面で、誰として・どの権限で許可するかを選びます。
+      </p>
+      <p className="muted small m-0">
+        別の BrikRS（子）から「このサイトの管理者でログイン」させるときは、権限を「{SCOPE_LABELS.identity}」にし、
+        「信頼済み」にします（同意画面を出さずに戻ります。ページは読めません）。戻り先は子の{' '}
+        <code>https://子のホスト名/auth/parent/callback</code> です。<code>MCP_ENABLED</code> を使わないなら、
+        代わりに <code>OAUTH_ENABLED</code> を有効にします。
       </p>
 
       {created && (
@@ -138,6 +155,7 @@ export default function OAuthClientsPanel() {
                   <td className="text-break">
                     {c.name}
                     {c.disabled_at && <span className="badge text-bg-secondary ms-1">無効</span>}
+                    {c.trusted && <span className="badge text-bg-info ms-1">信頼済み</span>}
                   </td>
                   <td>
                     <code className="small">{c.client_id}</code>
@@ -194,12 +212,25 @@ export default function OAuthClientsPanel() {
           <select
             className="form-select mt-1"
             value={draft.max_scope}
-            onChange={(e) => setDraft({ ...draft, max_scope: e.target.value as ApiTokenScope })}
+            onChange={(e) => setDraft({ ...draft, max_scope: e.target.value as OAuthScope })}
           >
+            <option value="identity">{SCOPE_LABELS.identity}（子の BrikRS の管理者ログイン）</option>
             <option value="read">{SCOPE_LABELS.read}</option>
             <option value="post">{SCOPE_LABELS.post}（作成・返信）</option>
             <option value="write">{SCOPE_LABELS.write}</option>
           </select>
+        </label>
+        <label className="form-check m-0">
+          <input
+            className="form-check-input"
+            type="checkbox"
+            checked={draft.trusted && draft.max_scope === 'identity'}
+            disabled={draft.max_scope !== 'identity'}
+            onChange={(e) => setDraft({ ...draft, trusted: e.target.checked })}
+          />
+          <span className="form-check-label">
+            信頼済み（同意画面を省く。権限が「{SCOPE_LABELS.identity}」のときだけ）
+          </span>
         </label>
         {editing !== null && <p className="muted small m-0">権限を狭めると、発行済みのトークンも狭まります。</p>}
         {error && <p className="error m-0">{error}</p>}

@@ -1486,7 +1486,7 @@ async fn check_oauth(env: &Env, w: &World, rep: &mut Report) {
     rep.eq(
         "OAuth 同意画面の情報".into(),
         (st, info["scope"].as_str(), info["scopes"].as_array().map(Vec::len), info["users"].as_array().map(Vec::len)),
-        (200, Some("post"), Some(2), Some(1)),
+        (200, Some("post"), Some(3), Some(1)),
     );
     let (st, _) = guest.get(&format!("/api/oauth/authorize?{}", authz(""))).await;
     rep.eq("OAuth ログインしていない同意画面".into(), st, 401);
@@ -1631,6 +1631,30 @@ async fn check_oauth(env: &Env, w: &World, rep: &mut Report) {
     rep.eq("OAuth API 専用ユーザーとして許可".into(), (st, me["username"].as_str()), (200, Some("oauthbot")));
     let (st, _) = oauth_approve(&admin, &params, "post", owner_id, PASSWORD).await;
     rep.eq("OAuth 管理者が普通のユーザーとして許可".into(), st, 403);
+
+    // identity（本人の確認だけ）：/api/v1/me だけ。ページ・/mcp は 403。信頼済みでないクライアントはパスワードが要る
+    let (st, _) = oauth_approve(&owner, &params, "identity", owner_id, "").await;
+    rep.eq("OAuth 信頼済みでないクライアントのパスワードなしの同意".into(), st, 400);
+    let (_, url) = get_code("identity").await;
+    let (_, t) = redeem(query_of(&url, "code").unwrap_or_default(), verifier.clone()).await;
+    rep.eq("OAuth identity で許可".into(), t["scope"].as_str(), Some("identity"));
+    let ident = Client::token(base, t["access_token"].as_str().unwrap_or_default());
+    let (st, me) = ident.get("/api/v1/me").await;
+    rep.eq("OAuth identity で /api/v1/me".into(), (st, me["username"].as_str(), me["is_admin"].as_bool()), (200, Some("alice"), Some(false)));
+    let (st, _) = ident.get("/api/v1/pages").await;
+    rep.eq("OAuth identity でページの一覧".into(), st, 403);
+    let (st, _) = ident.get("/api/v1/recent").await;
+    rep.eq("OAuth identity で最近の更新".into(), st, 403);
+    let (st, _, _) = mcp_raw(base, t["access_token"].as_str(), &rpc("tools/list", json!({})), &[]).await;
+    rep.eq("OAuth identity で /mcp".into(), st, 403);
+    // 信頼済みにできるのは identity のクライアントだけ
+    let (st, _) = admin
+        .req(Method::POST, "/api/admin/oauth-clients", Some(json!({ "name": "t", "redirect_uris": [redirect], "max_scope": "read", "trusted": true })))
+        .await;
+    rep.eq("OAuth read のクライアントを信頼済みに".into(), st, 400);
+    // 手で作るトークンに identity は無い
+    let (st, _) = owner.req(Method::POST, "/api/me/tokens", Some(json!({ "name": "x", "scope": "identity", "password": PASSWORD }))).await;
+    rep.eq("手で作るトークンに identity".into(), st, 400);
 
     // クライアントを無効にすると、トークンはすべて失効し、トークンの発行もできない
     let (st, _) = admin
@@ -2118,6 +2142,7 @@ async fn access_matrix() {
     check_mcp(&env, &w, &fx, &mut rep).await;
     check_oauth(&env, &w, &mut rep).await;
     check_auth_failure_limit(&env, &w, &mut rep).await;
+    check_oauth_identity(&env, &mut rep).await;
     check_scheduled(&w, &mut rep).await;
     // 掲示板は最後に（スレッドを作るので、ほかの確認の数に影響しないように）
     check_board(&w, &mut rep).await;
@@ -2225,4 +2250,94 @@ async fn check_board_replies(w: &World, rep: &mut Report) {
         (st, v["replies"].as_array().map(Vec::len), v["timeline"]["id"].as_i64()),
         (200, Some(0), Some(bd as i64)),
     );
+}
+
+/// 子の BrikRS 用：/mcp を使わずに OAuth だけ（OAUTH_ENABLED）。信頼済みのクライアント（identity だけ）は同意画面を省き、
+/// パスワードなしで本人として許可する。/mcp の資源のメタデータは出さない
+async fn check_oauth_identity(env: &Env, rep: &mut Report) {
+    let srv = env.serve_with(&[("MCP_ENABLED", "false"), ("OAUTH_ENABLED", "true"), ("PUBLIC_URL", "{base}")]).await;
+    let base = srv.base.as_str();
+    let guest = Client::new(base);
+    let (st, meta) = guest.get("/.well-known/oauth-authorization-server").await;
+    rep.eq("親 OAuth だけのメタデータ".into(), (st, meta["issuer"].as_str()), (200, Some(base)));
+    let (st, _) = guest.get("/.well-known/oauth-protected-resource/mcp").await;
+    rep.eq("親 /mcp が無効なら資源のメタデータは無い".into(), st, 404);
+
+    let admin = Client::login(base, "admin").await;
+    let owner = Client::login(base, "alice").await;
+    let redirect = "http://localhost:9/auth/parent/callback";
+    let (st, c) = admin
+        .req(Method::POST, "/api/admin/oauth-clients", Some(json!({ "name": "子", "redirect_uris": [redirect], "max_scope": "identity", "trusted": true })))
+        .await;
+    rep.eq("親 信頼済みのクライアントの作成".into(), (st, c["trusted"].as_bool()), (200, Some(true)));
+    let (cid, secret) = (c["client_id"].as_str().unwrap_or_default().to_string(), c["client_secret"].as_str().unwrap_or_default().to_string());
+    let client = (cid.as_str(), secret.as_str());
+    let (verifier, challenge) = pkce_pair();
+    let q = format!(
+        "response_type=code&client_id={cid}&redirect_uri={}&code_challenge={challenge}&code_challenge_method=S256&state=s9&scope=openid",
+        urlencode(redirect)
+    );
+    let (st, info) = owner.get(&format!("/api/oauth/authorize?{q}")).await;
+    rep.eq(
+        "親 信頼済みの同意画面の情報".into(),
+        (st, info["trusted"].as_bool(), info["scope"].as_str(), info["scopes"].as_array().map(Vec::len)),
+        (200, Some(true), Some("identity"), Some(1)),
+    );
+    // resource に /mcp は指定できない（/mcp が無効）
+    let (_, v) = owner.get(&format!("/api/oauth/authorize?{q}&resource={}", urlencode(&format!("{base}/mcp")))).await;
+    rep.eq("親 /mcp が無効なら resource に /mcp は不可".into(), v["redirect"].as_str().and_then(|u| query_of(u, "error")), Some("invalid_target".into()));
+    let params: Value = reqwest::Url::parse(&format!("http://x/?{q}"))
+        .unwrap()
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), Value::String(v.into_owned())))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let (_, me) = owner.get("/api/me").await;
+    let owner_id = me["user"]["id"].as_i64().unwrap_or_default();
+    let (_, me) = admin.get("/api/me").await;
+    let admin_id = me["user"]["id"].as_i64().unwrap_or_default();
+    let (st, _) = approve_np(&owner, &params, owner_id, "read").await;
+    rep.eq("親 信頼済みで identity より広い権限".into(), st, 400);
+    let (st, _) = approve_np(&admin, &params, owner_id, "identity").await;
+    rep.eq("親 信頼済みで他の人として".into(), st, 403);
+    let mut no_csrf = Client::login(base, "alice").await;
+    no_csrf.csrf = None;
+    let (st, _) = approve_np(&no_csrf, &params, owner_id, "identity").await;
+    rep.eq("親 信頼済みでも CSRF トークンは要る".into(), st, 403);
+    // パスワードなしで許可でき、管理者かどうかが分かる
+    for (who, c, id, admin_flag) in [("alice", &owner, owner_id, false), ("admin", &admin, admin_id, true)] {
+        let (st, v) = approve_np(c, &params, id, "identity").await;
+        let url = v["redirect"].as_str().unwrap_or_default().to_string();
+        rep.eq(format!("親 信頼済みの許可（{who}）"), (st, url.starts_with(redirect), query_of(&url, "state")), (200, true, Some("s9".into())));
+        let (st, t) = oauth_token(
+            base,
+            client,
+            &[("grant_type", "authorization_code"), ("code", &query_of(&url, "code").unwrap_or_default()), ("redirect_uri", redirect), ("code_verifier", &verifier)],
+        )
+        .await;
+        rep.eq(format!("親 信頼済みのトークン（{who}）"), (st, t["scope"].as_str()), (200, Some("identity")));
+        let tok = Client::token(base, t["access_token"].as_str().unwrap_or_default());
+        let (st, me) = tok.get("/api/v1/me").await;
+        rep.eq(format!("親 identity の /api/v1/me（{who}）"), (st, me["username"].as_str(), me["is_admin"].as_bool()), (200, Some(who), Some(admin_flag)));
+        let (st, _) = tok.get("/api/v1/pages").await;
+        rep.eq(format!("親 identity でページ（{who}）"), st, 403);
+        // リフレッシュしても identity のまま
+        let (st, t2) = oauth_token(base, client, &[("grant_type", "refresh_token"), ("refresh_token", t["refresh_token"].as_str().unwrap_or_default())]).await;
+        rep.eq(format!("親 identity のリフレッシュ（{who}）"), (st, t2["scope"].as_str()), (200, Some("identity")));
+    }
+    // 信頼済みを外すと、今までどおりパスワードが要る
+    let cdb = c["id"].as_i64().unwrap_or_default();
+    admin
+        .ok(Method::PUT, &format!("/api/admin/oauth-clients/{cdb}"), json!({ "name": "子", "redirect_uris": [redirect], "max_scope": "identity", "trusted": false }))
+        .await;
+    let (st, _) = approve_np(&owner, &params, owner_id, "identity").await;
+    rep.eq("親 信頼済みを外したらパスワードが要る".into(), st, 400);
+}
+
+/// パスワードを付けない同意（信頼済みのクライアント）
+async fn approve_np(c: &Client, params: &Value, user_id: i64, scope: &str) -> (u16, Value) {
+    let mut body = params.clone();
+    body["grant_scope"] = json!(scope);
+    body["user_id"] = json!(user_id);
+    c.req(Method::POST, "/api/oauth/approve", Some(body)).await
 }

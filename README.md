@@ -310,6 +310,21 @@ deploy/push-image.sh myserver          # brikrs:0.2.0 と brikrs:latest を作�
 5. `docker compose up -d` → `docker compose exec -it brikrs_app /app/brikrs create-user admin --admin --name 管理者`
 6. アップロード画像の置き場所（`./data`）は DB とは別にバックアップする
 
+## 複数の BrikRS を動かす
+
+テーマごとの wiki、掲示板専用のサイトなど、BrikRS をホスト名を分けていくつも動かせる。同じイメージのまま、インスタンスごとに **データベース・`PUBLIC_URL`・`./data`** を分ける（ひな形：[deploy/compose.multi.example.yml](deploy/compose.multi.example.yml)）。
+
+1. MariaDB に、インスタンスごとのデータベースとユーザーを作る（例：`brikrs_wiki`・`brikrs_bbs`）。`.env.wiki`・`.env.bbs` にそれぞれの `DATABASE_URL` を書く
+2. リバースプロキシで、ホスト名ごとにそれぞれのコンテナの 8080 番へ中継する
+3. `docker compose up -d` のあと、インスタンスごとに管理者を作る（`docker compose exec -it brikrs_bbs /app/brikrs create-user admin --admin --name 管理者`）
+4. 掲示板専用にするなら、そのインスタンスの管理画面の「サイト」で「サイトの形」を「掲示板」にする
+
+- 1つのインスタンスで約 128MB のメモリを使う
+- ログインの Cookie はホスト名ごとなので、同じブラウザで両方にログインしても混ざらない
+- バックアップは、インスタンスごとのデータベースと `./data` の両方
+
+**管理者をまとめる（親の管理者でログイン）**：1つの BrikRS（親）の管理者が、ほかの BrikRS（子）にも管理者としてログインできるようにする機能を作っている（ROADMAP 段階7）。親の側は、管理画面の「OAuth」で子をクライアントとして登録する（権限は「本人の確認だけ」、「信頼済み」にする。戻り先は `https://<子のホスト名>/auth/parent/callback`）。親で `/mcp` を使わないなら、代わりに `OAUTH_ENABLED=true` を設定する。子の側の設定は次の版で入る。親の管理者が乗っ取られると、すべての子の管理者も乗っ取られるので、親の管理者には2段階認証を勧める。子は子だけの管理者を持ってもよい（親が止まっているときも、子だけの管理者で管理できる）
+
 ## 実測（2026-10-25、ローカル WSL2）
 
 | 項目 | 値 |
