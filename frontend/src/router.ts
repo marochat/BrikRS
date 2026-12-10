@@ -40,7 +40,8 @@ function subscribe(cb: () => void) {
 }
 
 export function navigate(path: string, replace = false) {
-  if (path === location.pathname) return
+  // 同じ画面なら何もしない。クエリも比べる（/threads?unread=1 → /threads のように、クエリだけが変わることがある）
+  if (path === location.pathname + location.search) return
   if (replace) history.replaceState(null, '', path)
   else history.pushState(null, '', path)
   listeners.forEach((l) => l())
