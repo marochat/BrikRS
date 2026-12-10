@@ -551,6 +551,19 @@ h1.page-title {
   }
 }
 
+/* ログイン画面の「または」（パスワードと、親の管理者でログインの間の線） */
+.login-or {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.login-or::before,
+.login-or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--bs-border-color);
+}
+
 .error {
   color: var(--danger);
   font-size: 14px;

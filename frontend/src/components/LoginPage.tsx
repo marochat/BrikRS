@@ -9,14 +9,32 @@ import { safeNext } from '../router'
  */
 const reloadAfterLogin = () => location.replace(safeNext(new URLSearchParams(location.search).get('next')) ?? '/')
 
+/** 親の管理者でログインできなかったとき（/auth/parent/callback から ?parent_error= で戻る） */
+const PARENT_ERRORS: Record<string, string> = {
+  state: '親のサイトでのログインの手続きが古くなっています。もう一度お試しください。',
+  denied: '親のサイトで許可されませんでした。',
+  failed: '親のサイトとのやり取りに失敗しました。しばらくしてからお試しください。',
+  not_admin: '親のサイトの管理者だけが、この方法でログインできます。',
+  busy: 'ログインの手続きが混み合っています。しばらくしてからお試しください。',
+}
+
+/** 親の BrikRS へ移る（サーバーが親の同意画面へ送り、戻ったらログインして next へ） */
+const loginAtParent = () => {
+  const next = safeNext(new URLSearchParams(location.search).get('next')) ?? '/'
+  location.assign('/auth/parent/login?next=' + encodeURIComponent(next))
+}
+
 export default function LoginPage() {
-  const { me } = useApp()
+  const { me, site } = useApp()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   // 2段階認証が有効なユーザーは、パスワードの後にコードを入れる
   const [mfaToken, setMfaToken] = useState<string | null>(null)
   const [code, setCode] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() => {
+    const why = new URLSearchParams(location.search).get('parent_error')
+    return why ? (PARENT_ERRORS[why] ?? PARENT_ERRORS.failed) : null
+  })
   const [busy, setBusy] = useState(false)
 
   if (me) return <div className="message">{me.display_name} としてログイン中です</div>
@@ -122,6 +140,14 @@ export default function LoginPage() {
         <button type="submit" className="btn btn-primary" disabled={busy || !username || !password}>
           ログイン
         </button>
+        {site.parent_login && (
+          <>
+            <div className="login-or muted small">または</div>
+            <button type="button" className="btn btn-outline-secondary" onClick={loginAtParent}>
+              {site.parent_login.host} の管理者でログイン
+            </button>
+          </>
+        )}
       </div>
     </form>
   )

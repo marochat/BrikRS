@@ -34,6 +34,7 @@ mod mcp;
 mod oauth;
 mod ogp;
 mod pagemd;
+mod parent;
 mod public;
 mod scheduled;
 mod seed;
@@ -321,6 +322,8 @@ async fn serve() -> anyhow::Result<()> {
     ogp::log_deny_config();
     mail::log_config();
     oauth::log_config();
+    parent::log_config();
+    parent::spawn(db.clone());
 
     // ビルド済みフロントエンド（無ければ API のみ。開発時は Vite が画面を出す）
     let site = api::site::SiteSettings::load(&db)
@@ -372,7 +375,9 @@ async fn serve() -> anyhow::Result<()> {
         // MCP（HTTP）。本文の上限は rmcp が持つ
         .merge(mcp::routes(&state))
         // OAuth のメタデータと /oauth/token（/mcp が有効か OAUTH_ENABLED で、PUBLIC_URL があるときだけ。無ければ 404）
-        .merge(oauth::routes());
+        .merge(oauth::routes())
+        // 子の BrikRS の「親の管理者でログイン」（PARENT_URL などがあるときだけ。無ければ 404）
+        .merge(parent::routes());
 
     // アイコン：サイトごとの置き場所（BRANDING_DIR）にあればそれを、無ければ同梱のものを返す
     for &(name, mime) in public::BRANDING_FILES {

@@ -61,6 +61,14 @@ export default function OAuthConsent() {
   }
   if (error && !info) return <div className="message error">{error}</div>
   if (!info) return <div className="loading">読み込み中…</div>
+  // 親のサイトから来た管理者はこのサイトのパスワードを持たないので、パスワードの要る接続は許可できない
+  if (me.from_parent && !info.trusted)
+    return (
+      <div className="message">
+        親のサイトの管理者としてログインしているため、このサイトで接続（{info.client_name}）を許可することはできません。
+        このサイトのユーザー（パスワードでログインする人）で許可してください。
+      </div>
+    )
 
   const go = async (fn: () => Promise<{ redirect: string }>) => {
     setBusy(true)

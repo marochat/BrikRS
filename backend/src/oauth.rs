@@ -475,6 +475,18 @@ async fn token_inner(st: &AppState, headers: &HeaderMap, form: &HashMap<String, 
             .insert(&st.db)
             .await?;
             mark_code_token(code, row.id);
+            // 信頼済みのクライアント（子の BrikRS）は、ログインのたびにトークンを作るので、同じ人の前のトークンは失効させる
+            // （子はユーザーごとに最新の1つしか持たない。古いものを90日残さない）
+            if client.trusted {
+                api_token::Entity::update_many()
+                    .col_expr(api_token::Column::RevokedAt, Expr::value(now))
+                    .filter(api_token::Column::OauthClientId.eq(client.id))
+                    .filter(api_token::Column::UserId.eq(u.id))
+                    .filter(api_token::Column::Id.ne(row.id))
+                    .filter(api_token::Column::RevokedAt.is_null())
+                    .exec(&st.db)
+                    .await?;
+            }
             tracing::info!(user = %u.username, client = %client.name, token_id = row.id, scope = %scope, "oauth: token issued");
             Ok(token_json(&access, &refresh, &scope))
         }

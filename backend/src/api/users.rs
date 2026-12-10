@@ -40,6 +40,26 @@ pub fn validate_username(name: &str) -> AppResult<()> {
     }
 }
 
+/// 親の BrikRS から来たユーザーの表示名・アイコン・パスワード・2段階認証・管理者かどうかは、親が正本（子では変えない）
+pub(crate) fn refuse_parent(u: &user::Model) -> AppResult<()> {
+    if u.is_from_parent() {
+        return Err(AppError::BadRequest(
+            "親のサイトから来たユーザーです。表示名・アイコン・パスワード・2段階認証・管理者の権限は、親のサイトで変えてください".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 親のサイトから来たユーザーはこのサイトのパスワードを持たないので、パスワードの要る操作（トークンの作成・接続の許可）はできない
+pub(crate) fn refuse_parent_password(u: &user::Model) -> AppResult<()> {
+    if u.is_from_parent() {
+        return Err(AppError::BadRequest(
+            "親のサイトから来たユーザーは、このサイトのパスワードを持たないため、この操作はできません".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_display_name(name: &str) -> AppResult<()> {
     if name.trim().is_empty() || name.chars().count() > 128 {
         return Err(AppError::BadRequest(
@@ -159,6 +179,8 @@ pub async fn update(
         .one(&st.db)
         .await?
         .ok_or(AppError::NotFound)?;
+    // 親から来たユーザーは、ここでは削除だけ（変えるのは親で）
+    refuse_parent(&u)?;
     if req.disable_password && req.password.is_some() {
         return Err(AppError::BadRequest("パスワードの設定と無効化は一緒にできません".into()));
     }

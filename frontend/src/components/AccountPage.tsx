@@ -43,14 +43,24 @@ export default function AccountPage() {
         </p>
       </div>
       <VersionNotice />
-      <DisplayNameSettings />
-      <AvatarSettings />
+      {me?.from_parent ? (
+        <ParentNotice />
+      ) : (
+        <>
+          <DisplayNameSettings />
+          <AvatarSettings />
+        </>
+      )}
       <ThemeSettings />
-      <TotpSettings />
-      <Suspense fallback={null}>
-        <ApiTokens />
-      </Suspense>
-      <form className="card shadow-sm" onSubmit={submit}>
+      {!me?.from_parent && (
+        <>
+          <TotpSettings />
+          <Suspense fallback={null}>
+            <ApiTokens />
+          </Suspense>
+        </>
+      )}
+      {!me?.from_parent && <form className="card shadow-sm" onSubmit={submit}>
         <div className="card-header brand-font">パスワード変更</div>
         <div className="card-body vstack gap-3">
           <label className="form-label mb-0">
@@ -88,7 +98,32 @@ export default function AccountPage() {
             変更する
           </button>
         </div>
-      </form>
+      </form>}
+    </div>
+  )
+}
+
+/**
+ * 親の BrikRS の管理者としてログインした人：表示名・アイコン・パスワード・2段階認証は親のもの。
+ * ここでは変えられない（ログインのたびと、定期的な確認のときに親から写す）
+ */
+function ParentNotice() {
+  const { site } = useApp()
+  const parent = site.parent_login
+  return (
+    <div className="card shadow-sm">
+      <div className="card-header brand-font">親のサイトのアカウント</div>
+      <div className="card-body vstack gap-2">
+        <p className="mb-0">
+          {parent ? `${parent.host} ` : '親のサイト '}
+          の管理者としてログインしています。表示名・アイコン・パスワード・2段階認証は、親のサイトで変えてください（次にログインしたときと、定期的な確認のときにここへ反映されます）。
+        </p>
+        {parent && (
+          <a className="align-self-start" href={`${parent.url}/account`} target="_blank" rel="noopener noreferrer">
+            {parent.host} のアカウント画面を開く ↗
+          </a>
+        )}
+      </div>
     </div>
   )
 }

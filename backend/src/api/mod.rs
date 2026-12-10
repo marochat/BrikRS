@@ -17,7 +17,7 @@ pub(crate) mod pages;
 mod revisions;
 pub(crate) mod search;
 pub(crate) mod monitor;
-mod session;
+pub(crate) mod session;
 pub(crate) mod site;
 mod snippets;
 mod tokens;
@@ -25,7 +25,7 @@ mod tweet;
 pub(crate) mod totp;
 pub(crate) mod trash;
 pub(crate) mod uploads;
-mod users;
+pub(crate) mod users;
 mod v1;
 mod oauth;
 
@@ -154,12 +154,15 @@ pub struct PublicUser {
     pub api_only: bool,
     /// アイコンの URL（/avatars/<id>?v=…）。無ければ null
     pub avatar: Option<String>,
+    /// 親の BrikRS から来たユーザー（表示名・アイコン・パスワード・2段階認証・管理者かどうかは親で変える）
+    pub from_parent: bool,
 }
 
 impl From<user::Model> for PublicUser {
     fn from(u: user::Model) -> Self {
         let api_only = u.api_only();
         let avatar = u.avatar_url();
+        let from_parent = u.is_from_parent();
         Self {
             id: u.id,
             username: u.username,
@@ -169,6 +172,7 @@ impl From<user::Model> for PublicUser {
             theme: u.theme.unwrap_or_else(|| "auto".into()),
             api_only,
             avatar,
+            from_parent,
         }
     }
 }

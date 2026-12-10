@@ -107,6 +107,7 @@ pub async fn approve(
         tracing::info!(user = %me.username, client = %a.client.name, scope = %req.grant_scope, "oauth: authorized (trusted)");
         return Ok(Json(json!({ "redirect": oauth::redirect_with(&a.redirect_uri, &[("code", &code)], a.state.as_deref()) })));
     }
+    super::users::refuse_parent_password(me)?;
     let target = if req.user_id == me.id {
         me.clone()
     } else {

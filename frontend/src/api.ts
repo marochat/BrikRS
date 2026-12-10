@@ -11,6 +11,8 @@ export type User = {
   theme: ThemePref
   /** パスワードでログインできない、API トークンだけで使うユーザー */
   api_only: boolean
+  /** 親の BrikRS の管理者としてログインしたユーザー（表示名・アイコン・パスワードは親で変える） */
+  from_parent: boolean
   /** アイコンの URL（/avatars/<id>?v=…）。無ければ null */
   avatar: string | null
 }
@@ -102,7 +104,10 @@ export type SiteSettings = {
   timeline_activity_days: string
   /** サイトの形：wiki（既定）/ board（掲示板専用。サイドバーは掲示板の一覧、ナビバーは新着スレッド、ゲストのトップはすべてのスレッド） */
   site_mode: SiteMode
+  /** 「親の管理者でログイン」が使えるときの親のホスト名と URL（環境変数から。設定画面では変えない） */
+  parent_login?: ParentLogin | null
 }
+export type ParentLogin = { host: string; url: string }
 export type SiteMode = 'wiki' | 'board'
 export type SiteTagline = 'none' | 'powered' | 'custom'
 export type Switch = 'off' | 'on'

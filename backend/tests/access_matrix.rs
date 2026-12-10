@@ -2143,6 +2143,7 @@ async fn access_matrix() {
     check_oauth(&env, &w, &mut rep).await;
     check_auth_failure_limit(&env, &w, &mut rep).await;
     check_oauth_identity(&env, &mut rep).await;
+    check_parent_login(&env, &mut rep).await;
     check_scheduled(&w, &mut rep).await;
     // 掲示板は最後に（スレッドを作るので、ほかの確認の数に影響しないように）
     check_board(&w, &mut rep).await;
@@ -2340,4 +2341,201 @@ async fn approve_np(c: &Client, params: &Value, user_id: i64, scope: &str) -> (u
     body["grant_scope"] = json!(scope);
     body["user_id"] = json!(user_id);
     c.req(Method::POST, "/api/oauth/approve", Some(body)).await
+}
+
+// ---------- 子の BrikRS：親の管理者でログイン（ROADMAP 7-2） ----------
+
+/// リダイレクトを追わない HTTP クライアント（親・子の間の流れを1歩ずつ見る）
+fn no_redirect() -> reqwest::Client {
+    reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap()
+}
+
+/// Set-Cookie の「名前=値」
+fn set_cookie(res: &reqwest::Response, name: &str) -> Option<String> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok()?.split(';').next().map(str::to_string))
+        .find(|c| c.starts_with(&format!("{name}=")) && c.len() > name.len() + 1)
+}
+
+/// 子の「親の管理者でログイン」を、親にログインしている who で通す。（最後の移り先、子のセッションの Cookie）
+async fn parent_login(child: &str, parent_who: &Client, parent_id: i64, next: &str) -> (String, Option<String>) {
+    let http = no_redirect();
+    let res = http.get(format!("{child}/auth/parent/login?next={}", urlencode(next))).send().await.unwrap();
+    let state_cookie = set_cookie(&res, "brikrs_parent_state").unwrap_or_default();
+    let to = res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let query = to.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+    // 親の同意画面（信頼済みなので、画面はそのまま approve を送る）
+    let (_, info) = parent_who.get(&format!("/api/oauth/authorize?{query}")).await;
+    assert_eq!(info["trusted"], json!(true), "信頼済みのクライアント: {info}");
+    let params: Value = reqwest::Url::parse(&format!("http://x/?{query}"))
+        .unwrap()
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), Value::String(v.into_owned())))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let (_, v) = approve_np(parent_who, &params, parent_id, "identity").await;
+    let back = v["redirect"].as_str().unwrap_or_default().to_string();
+    let res = http.get(&back).header(header::COOKIE, &state_cookie).send().await.unwrap();
+    let loc = res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    (loc, set_cookie(&res, "brikrs_session"))
+}
+
+/// 子のセッションの Cookie で /api/me
+async fn child_me(child: &str, cookie: &Option<String>) -> Value {
+    let mut rq = reqwest::Client::new().get(format!("{child}/api/me"));
+    if let Some(c) = cookie {
+        rq = rq.header(header::COOKIE, c);
+    }
+    serde_json::from_str(&rq.send().await.unwrap().text().await.unwrap_or_default()).unwrap_or_default()
+}
+
+async fn check_parent_login(env: &Env, rep: &mut Report) {
+    // 親：OAuth だけ（/mcp なし）
+    let parent = env.serve_with(&[("MCP_ENABLED", "false"), ("OAUTH_ENABLED", "true"), ("PUBLIC_URL", "{base}")]).await;
+    let pbase = parent.base.as_str();
+    let padmin = Client::login(pbase, "admin").await;
+    let (_, c) = padmin
+        .req(Method::POST, "/api/admin/oauth-clients", Some(json!({ "name": "子のサイト", "redirect_uris": ["http://localhost:9/x"], "max_scope": "identity", "trusted": true })))
+        .await;
+    let (cid, secret, cdb) = (
+        c["client_id"].as_str().unwrap_or_default().to_string(),
+        c["client_secret"].as_str().unwrap_or_default().to_string(),
+        c["id"].as_i64().unwrap_or_default(),
+    );
+    // 子：別のデータベース。子だけの管理者 admin がいる（親の admin とは名前がぶつかる）
+    let child_env = Env { db_url: env.db_url.clone(), db_name: format!("{}_child", env.db_name), work: env.work.join("child") };
+    std::fs::create_dir_all(child_env.work.join("static")).unwrap();
+    std::fs::copy(env.work.join("static/index.html"), child_env.work.join("static/index.html")).unwrap();
+    child_env
+        .admin_db()
+        .await
+        .execute_unprepared(&format!("CREATE DATABASE `{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", child_env.db_name))
+        .await
+        .unwrap();
+    child_env.create_admin();
+    let child = child_env
+        .serve_with(&[
+            ("PUBLIC_URL", "{base}"),
+            ("PARENT_URL", pbase),
+            ("PARENT_CLIENT_ID", &cid),
+            ("PARENT_CLIENT_SECRET", &secret),
+            ("PARENT_CHECK_SECS", "1"),
+        ])
+        .await;
+    let cbase = child.base.as_str();
+    padmin
+        .ok(
+            Method::PUT,
+            &format!("/api/admin/oauth-clients/{cdb}"),
+            json!({ "name": "子のサイト", "redirect_uris": [format!("{cbase}/auth/parent/callback")], "max_scope": "identity", "trusted": true }),
+        )
+        .await;
+
+    let (_, site) = Client::new(cbase).get("/api/site").await;
+    rep.eq("子 ログイン画面に親のボタン".into(), site["parent_login"]["url"].as_str(), Some(pbase));
+    let (_, site) = Client::new(pbase).get("/api/site").await;
+    rep.eq("親 自分には親のボタンが無い".into(), site["parent_login"].is_null(), true);
+
+    // 親の管理者：子の管理者として入れる（子に同じ名前のユーザーがいるので、名前を変えて作る）
+    let (_, me) = padmin.get("/api/me").await;
+    let padmin_id = me["user"]["id"].as_i64().unwrap_or_default();
+    let (loc, cookie) = parent_login(cbase, &padmin, padmin_id, "/admin").await;
+    rep.eq("子 親の管理者でログインして元の画面へ".into(), (loc.as_str(), cookie.is_some()), ("/admin", true));
+    let me = child_me(cbase, &cookie).await;
+    rep.eq(
+        "子 親から来た管理者".into(),
+        (me["user"]["username"].as_str(), me["user"]["is_admin"].as_bool(), me["user"]["from_parent"].as_bool()),
+        (Some("admin-parent"), Some(true), Some(true)),
+    );
+    let child_user_id = me["user"]["id"].as_i64().unwrap_or_default();
+    // 子では表示名・パスワードを変えられない、パスワードではログインできない
+    let mut cu = Client::new(cbase);
+    cu.cookie = cookie.clone();
+    cu.csrf = me["csrf_token"].as_str().map(str::to_string);
+    let (st, _) = cu.req(Method::PUT, "/api/me/display-name", Some(json!({ "display_name": "x" }))).await;
+    rep.eq("子 親から来た人の表示名の変更".into(), st, 400);
+    let (st, _) = Client::new(cbase).req(Method::POST, "/api/login", Some(json!({ "username": "admin-parent", "password": "" }))).await;
+    rep.eq("子 親から来た人のパスワードでのログイン".into(), st, 400);
+    // パスワードの要る操作（トークンの作成・2段階認証）もできない
+    let (st, v) = cu.req(Method::POST, "/api/me/tokens", Some(json!({ "name": "x", "scope": "read", "password": "" }))).await;
+    rep.eq("子 親から来た人のトークンの作成".into(), (st, v["error"].as_str().is_some_and(|e| e.contains("親のサイト"))), (400, true));
+    let (st, _) = cu.req(Method::POST, "/api/me/totp/setup", Some(json!({ "password": "" }))).await;
+    rep.eq("子 親から来た人の2段階認証".into(), st, 400);
+    // 子だけの管理者は、親から来た人の権限を変えられない（削除はできる）
+    let cadmin = Client::login(cbase, "admin").await;
+    let (st, _) = cadmin.req(Method::PUT, &format!("/api/users/{child_user_id}"), Some(json!({ "is_admin": false }))).await;
+    rep.eq("子 子の管理者が親から来た人の権限を外す".into(), st, 400);
+    let (_, users) = cadmin.get("/api/users").await;
+    let row = users.as_array().into_iter().flatten().find(|u| u["id"].as_i64() == Some(child_user_id)).cloned().unwrap_or_default();
+    rep.eq("子 ユーザー一覧に親の印".into(), (row["from_parent"].as_bool(), row["api_only"].as_bool()), (Some(true), Some(false)));
+    // 設定を保存したときの応答にも親のボタンが残る（画面はその値で描き直す）
+    let (_, site) = cadmin.get("/api/site").await;
+    let saved = cadmin.ok(Method::PUT, "/api/site", site).await;
+    rep.eq("子 設定の保存後も親のボタン".into(), saved["parent_login"]["url"].as_str(), Some(pbase));
+
+    // もう一度ログインしても同じユーザー。親ではトークンが1つだけ残る（前のものは失効）
+    let (_, cookie2) = parent_login(cbase, &padmin, padmin_id, "/").await;
+    let me2 = child_me(cbase, &cookie2).await;
+    rep.eq("子 2回目のログインも同じユーザー".into(), me2["user"]["id"].as_i64(), Some(child_user_id));
+    let (_, list) = padmin.get("/api/me/tokens").await;
+    let live = list.as_array().into_iter().flatten().filter(|t| t["name"] == "OAuth：子のサイト" && t["revoked_at"].is_null()).count();
+    rep.eq("親 信頼済みのクライアントのトークンは最新の1つ".into(), live, 1);
+
+    // 親の管理者でない人は入れない
+    let alice = Client::login(pbase, "alice").await;
+    let (_, me) = alice.get("/api/me").await;
+    let (loc, cookie) = parent_login(cbase, &alice, me["user"]["id"].as_i64().unwrap_or_default(), "/").await;
+    rep.eq("子 親の管理者でない人".into(), (loc.as_str(), cookie.is_some()), ("/login?parent_error=not_admin", false));
+
+    // state が合わなければ断る（Cookie なしで戻り先を開く）
+    let res = no_redirect().get(format!("{cbase}/auth/parent/callback?code=x&state=y")).send().await.unwrap();
+    rep.eq(
+        "子 state の無い戻り".into(),
+        res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string),
+        Some("/login?parent_error=state".into()),
+    );
+
+    // 親で管理者を外すと、確かめ直し（1秒ごと）で子のセッションが消える
+    let (_, boss) = padmin
+        .req(Method::POST, "/api/users", Some(json!({ "username": "boss", "display_name": "ボス", "password": PASSWORD, "is_admin": true })))
+        .await;
+    let boss_id = boss["id"].as_i64().unwrap_or_default();
+    let pboss = Client::login(pbase, "boss").await;
+    let (_, bcookie) = parent_login(cbase, &pboss, boss_id, "/").await;
+    let me = child_me(cbase, &bcookie).await;
+    rep.eq("子 boss が親の管理者で入る".into(), (me["user"]["username"].as_str(), me["user"]["display_name"].as_str()), (Some("boss"), Some("ボス")));
+    padmin.ok(Method::PUT, &format!("/api/users/{boss_id}"), json!({ "is_admin": false })).await;
+    let mut gone = false;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if child_me(cbase, &bcookie).await["user"].is_null() {
+            gone = true;
+            break;
+        }
+    }
+    rep.eq("子 親で管理者を外すとセッションが消える".into(), gone, true);
+    let (_, users) = cadmin.get("/api/users").await;
+    let b = users.as_array().into_iter().flatten().find(|u| u["username"] == "boss").cloned().unwrap_or_default();
+    rep.eq("子 外された人は子でも管理者でない".into(), b["is_admin"].as_bool(), Some(false));
+    // 親の表示名の変更は、確かめ直しで写る
+    padmin.ok(Method::PUT, &format!("/api/users/{padmin_id}"), json!({ "display_name": "親の管理人" })).await;
+    let mut synced = false;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if child_me(cbase, &cookie2).await["user"]["display_name"] == "親の管理人" {
+            synced = true;
+            break;
+        }
+    }
+    rep.eq("子 親の表示名の変更が写る".into(), synced, true);
+
+    drop(child);
+    drop(parent);
+    let _ = child_env
+        .admin_db()
+        .await
+        .execute_unprepared(&format!("DROP DATABASE IF EXISTS `{}`", child_env.db_name))
+        .await;
 }

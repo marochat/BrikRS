@@ -36,8 +36,8 @@ pub struct AvatarReq {
     avatar: Option<String>,
 }
 
-/// アイコンを保存（None なら削除）して、書き換えたユーザーを返す
-async fn save(st: &AppState, u: user::Model, data: Option<String>) -> AppResult<user::Model> {
+/// アイコンを保存（None なら削除）して、書き換えたユーザーを返す（親から来たユーザーのアイコンを写すときにも使う）
+pub(crate) async fn save(db: &sea_orm::DatabaseConnection, u: user::Model, data: Option<String>) -> AppResult<user::Model> {
     let hash = match &data {
         Some(d) => {
             let jpeg = avatar::parse_data_url(d).map_err(|e| AppError::BadRequest(e.into()))?;
@@ -49,7 +49,7 @@ async fn save(st: &AppState, u: user::Model, data: Option<String>) -> AppResult<
         None => None,
     };
     let id = u.id;
-    let txn = st.db.begin().await?;
+    let txn = db.begin().await?;
     match &hash {
         Some((data, _)) => {
             user_avatar::Entity::insert(user_avatar::ActiveModel {
@@ -82,7 +82,8 @@ pub async fn set_mine(
     AuthUser(cu): AuthUser,
     Json(req): Json<AvatarReq>,
 ) -> AppResult<Json<PublicUser>> {
-    Ok(Json(save(&st, cu.user, req.avatar).await?.into()))
+    super::users::refuse_parent(&cu.user)?;
+    Ok(Json(save(&st.db, cu.user, req.avatar).await?.into()))
 }
 
 /// API 専用ユーザーのアイコン（管理者）。ログインできるユーザーのアイコンは本人が「アカウント」で設定する
@@ -102,7 +103,7 @@ pub async fn set_for_user(
         ));
     }
     let username = u.username.clone();
-    let u = save(&st, u, req.avatar).await?;
+    let u = save(&st.db, u, req.avatar).await?;
     tracing::info!(%username, by = %me.user.username, "avatar changed by admin");
     Ok(Json(u.into()))
 }

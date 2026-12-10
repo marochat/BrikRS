@@ -110,22 +110,40 @@ export default function UsersAdmin() {
                     <td>
                       <Avatar url={u.avatar} name={u.display_name} size={22} className="me-2" />
                       {u.display_name}
-                      <button className="btn btn-sm btn-link py-0 px-1 align-baseline" title="表示名を変更" onClick={() => rename(u)}>
-                        変更
-                      </button>
+                      {!u.from_parent && (
+                        <button className="btn btn-sm btn-link py-0 px-1 align-baseline" title="表示名を変更" onClick={() => rename(u)}>
+                          変更
+                        </button>
+                      )}
                     </td>
                     <td>
                       <input
                         className="form-check-input"
                         type="checkbox"
                         checked={u.is_admin}
-                        disabled={u.id === me?.id || u.api_only}
-                        title={u.api_only ? 'API 専用ユーザーは管理者にできません' : undefined}
+                        disabled={u.id === me?.id || u.api_only || u.from_parent}
+                        title={
+                          u.api_only
+                            ? 'API 専用ユーザーは管理者にできません'
+                            : u.from_parent
+                              ? '親のサイトの管理者かどうかで決まります'
+                              : undefined
+                        }
                         onChange={(e) => run(() => api.updateUser(u.id, { is_admin: e.target.checked }))}
                       />
                     </td>
-                    <td>{u.api_only ? <span className="badge text-bg-secondary">API 専用</span> : 'パスワード'}</td>
-                    <td>{u.api_only ? <span className="muted">—</span> : u.totp_enabled ? '✅ 有効' : <span className="muted">無効</span>}</td>
+                    <td>
+                      {u.from_parent ? (
+                        <span className="badge text-bg-info" title="親のサイトの管理者としてログインします">
+                          親
+                        </span>
+                      ) : u.api_only ? (
+                        <span className="badge text-bg-secondary">API 専用</span>
+                      ) : (
+                        'パスワード'
+                      )}
+                    </td>
+                    <td>{u.api_only || u.from_parent ? <span className="muted">—</span> : u.totp_enabled ? '✅ 有効' : <span className="muted">無効</span>}</td>
                     <td className="row-actions">
                       <button
                         className={`btn btn-sm ${tokensOf === u.id ? 'btn-secondary' : 'btn-outline-secondary'}`}
@@ -142,10 +160,12 @@ export default function UsersAdmin() {
                           アイコン
                         </button>
                       )}
-                      <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => resetPassword(u)}>
-                        {u.api_only ? 'パスワードを設定' : 'パスワード再設定'}
-                      </button>
-                      {!u.api_only && !u.is_admin && (
+                      {!u.from_parent && (
+                        <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => resetPassword(u)}>
+                          {u.api_only ? 'パスワードを設定' : 'パスワード再設定'}
+                        </button>
+                      )}
+                      {!u.api_only && !u.from_parent && !u.is_admin && (
                         <button className="btn btn-sm btn-outline-secondary ms-1" onClick={() => disablePassword(u)}>
                           API 専用にする
                         </button>

@@ -138,6 +138,16 @@ async fn start_session(
     u: user::Model,
     ip: &str,
 ) -> AppResult<(CookieJar, Json<Value>)> {
+    let (cookie, csrf) = new_session(st, &u).await?;
+    tracing::info!(%ip, username = %u.username, "login");
+    Ok((
+        jar.add(cookie),
+        Json(json!({ "user": PublicUser::from(u), "csrf_token": csrf })),
+    ))
+}
+
+/// セッションを作り、ログインの Cookie と CSRF トークンを返す（パスワードのログインと、親の管理者でのログインで使う）
+pub(crate) async fn new_session(st: &AppState, u: &user::Model) -> AppResult<(Cookie<'static>, String)> {
     // 期限切れセッションの掃除はログインのついでに行う
     session::Entity::delete_many()
         .filter(session::Column::ExpiresAt.lt(Utc::now()))
@@ -162,12 +172,9 @@ async fn start_session(
         .same_site(SameSite::Lax)
         .secure(st.cookie_secure)
         .path("/")
-        .max_age(cookie::time::Duration::days(SESSION_TTL_DAYS));
-    tracing::info!(%ip, username = %u.username, "login");
-    Ok((
-        jar.add(cookie),
-        Json(json!({ "user": PublicUser::from(u), "csrf_token": csrf })),
-    ))
+        .max_age(cookie::time::Duration::days(SESSION_TTL_DAYS))
+        .build();
+    Ok((cookie, csrf))
 }
 
 pub async fn logout(
@@ -216,6 +223,7 @@ pub async fn set_display_name(
     AuthUser(cu): AuthUser,
     Json(req): Json<DisplayNameReq>,
 ) -> AppResult<Json<PublicUser>> {
+    super::users::refuse_parent(&cu.user)?;
     super::users::validate_display_name(&req.display_name)?;
     let mut am: user::ActiveModel = cu.user.into();
     am.display_name = Set(req.display_name.trim().to_string());
@@ -233,6 +241,7 @@ pub async fn change_password(
     AuthUser(cu): AuthUser,
     Json(req): Json<ChangePasswordReq>,
 ) -> AppResult<Json<Value>> {
+    super::users::refuse_parent(&cu.user)?;
     if !auth::verify_password(req.current_password, cu.user.password_hash.clone()).await {
         return Err(AppError::BadRequest("現在のパスワードが違います".into()));
     }

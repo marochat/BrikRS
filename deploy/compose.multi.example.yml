@@ -4,7 +4,8 @@
 # - PUBLIC_URL（ホスト名。リバースプロキシでそれぞれのコンテナの 8080 番へ中継する）
 # - ./data（アップロード画像・サイトのアイコン）。事前に sudo chown -R 65532:65532 wiki-data bbs-data
 # ログインの Cookie はホスト名ごとなので、同じブラウザで両方にログインしても混ざらない。
-# 親（wiki）の管理者で子（bbs）にもログインさせるには、親で OAuth を使えるようにする（MCP_ENABLED か OAUTH_ENABLED）
+# 親（wiki）の管理者で子（bbs）にもログインさせるには、親で OAuth を使えるようにし（MCP_ENABLED か OAUTH_ENABLED）、
+# 親の管理画面の「OAuth」で子を登録して、子に PARENT_URL・PARENT_CLIENT_ID・PARENT_CLIENT_SECRET を渡す
 services:
   brikrs_wiki:
     image: brikrs:${BRIKRS_TAG:-latest}
@@ -28,6 +29,7 @@ services:
     image: brikrs:${BRIKRS_TAG:-latest}
     container_name: brikrs_bbs
     env_file: .env.bbs      # DATABASE_URL=mysql://brikrs_bbs:<password>@<MariaDB のホスト名>:3306/brikrs_bbs
+                            # 親の管理者でログインするなら PARENT_CLIENT_SECRET=<親で登録したときの secret> もここに
     environment:
       PUBLIC_URL: https://bbs.example.org
       SITE_NAME: BBS          # サイトの形（wiki / 掲示板）は、起動後に管理画面の「サイト」で選ぶ
@@ -35,6 +37,9 @@ services:
       TRUST_PROXY: "true"
       TOTP_ISSUER: BBS
       SEED_SAMPLES: "false"   # 掲示板専用なら、wiki のサンプルページは要らない
+      # 親（wiki）の管理者でログインできるようにする（ログイン画面に「wiki.example.org の管理者でログイン」が出る）
+      # PARENT_URL: https://wiki.example.org
+      # PARENT_CLIENT_ID: <親の管理画面の「OAuth」で子を登録したときの client_id>
     volumes:
       - ./bbs-data:/data
     networks:

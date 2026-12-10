@@ -23,14 +23,28 @@ pub struct Model {
     pub theme: Option<String>,
     /// アイコン（user_avatars）の SHA-256 の先頭。None ならアイコン無し。配信の URL の ?v= に使う
     pub avatar_hash: Option<String>,
+    /// 親の BrikRS から来たユーザー（「親の管理者でログイン」）なら、親のユーザー id。パスワードは持たない（NO_PASSWORD）
+    #[sea_orm(unique)]
+    pub parent_id: Option<i32>,
+    /// 親のリフレッシュトークン（scope identity。確かめ直しに使う）
+    pub parent_refresh: Option<String>,
+    /// 最後に親で確かめた日時
+    pub parent_checked_at: Option<DateTimeUtc>,
+    /// 最後に写した親のアイコンの URL
+    pub parent_avatar: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}
 
 impl Model {
-    /// パスワードでのログインを無効にした、API トークンだけで使うユーザー
+    /// パスワードでのログインを無効にした、API トークンだけで使うユーザー（親から来たユーザーは含めない）
     pub fn api_only(&self) -> bool {
-        self.password_hash == crate::auth::NO_PASSWORD
+        self.password_hash == crate::auth::NO_PASSWORD && self.parent_id.is_none()
+    }
+
+    /// 親の BrikRS から来たユーザー（表示名・アイコン・管理者かどうかは親が正本。子では変えられない）
+    pub fn is_from_parent(&self) -> bool {
+        self.parent_id.is_some()
     }
 
     /// アイコンの URL（/avatars/<id>?v=<ハッシュ>）。無ければ None

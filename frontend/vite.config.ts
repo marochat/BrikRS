@@ -39,6 +39,8 @@ export default defineConfig({
       '/mcp': backend,
       '/.well-known/oauth-': backend,
       '/oauth/token': backend,
+      // 子の BrikRS の「親の管理者でログイン」（親へ移る・親から戻る）
+      '/auth/parent': backend,
     },
   },
 })

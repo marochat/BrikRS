@@ -106,6 +106,8 @@ pub async fn status(AuthUser(cu): AuthUser) -> Json<Value> {
 
 /// 新しい秘密鍵を作って返す。まだ保存せず、enable でコードが確認できてから保存する
 pub async fn setup(AuthUser(cu): AuthUser) -> AppResult<Json<Value>> {
+    // 親から来たユーザーは、親のログイン（親の2段階認証）を通って入る
+    super::users::refuse_parent(&cu.user)?;
     if cu.user.totp_secret.is_some() {
         return Err(AppError::BadRequest("2段階認証は既に有効です".into()));
     }

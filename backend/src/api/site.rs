@@ -136,16 +136,25 @@ pub fn current(st: &AppState) -> SiteSettings {
     st.site.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// ログインしていない人にも返す（ナビバーのロゴに使う）
-pub async fn get(State(st): State<AppState>) -> Json<SiteSettings> {
-    Json(st.site.read().unwrap_or_else(|e| e.into_inner()).clone())
+/// ログインしていない人にも返す（ナビバーのロゴに使う）。
+/// parent_login は「親の管理者でログイン」が使えるときの親のホスト名と URL（ログイン画面のボタン。設定ではなく環境変数から）
+pub async fn get(State(st): State<AppState>) -> Json<Value> {
+    let s = st.site.read().unwrap_or_else(|e| e.into_inner()).clone();
+    Json(with_parent_login(s))
+}
+
+/// 設定に parent_login を足した、画面に返す形（get と update で同じ形にする）
+fn with_parent_login(s: SiteSettings) -> Value {
+    let mut v = serde_json::to_value(s).unwrap_or_default();
+    v["parent_login"] = crate::parent::public_info().unwrap_or(Value::Null);
+    v
 }
 
 pub async fn update(
     State(st): State<AppState>,
     AdminUser(_): AdminUser,
     Json(req): Json<SiteSettings>,
-) -> AppResult<Json<SiteSettings>> {
+) -> AppResult<Json<Value>> {
     let s = SiteSettings {
         title: req.title.trim().to_string(),
         tagline: req.tagline,
@@ -212,7 +221,7 @@ pub async fn update(
         .await?;
 
     *st.site.write().unwrap_or_else(|e| e.into_inner()) = s.clone();
-    Ok(Json(s))
+    Ok(Json(with_parent_login(s)))
 }
 
 #[cfg(test)]
