@@ -3,15 +3,17 @@
 //! ビルドしたサーバーを、毎回作り直す確認用の DB で起動し、HTTP で確かめる（画面と同じ入口を通す）。
 //! 期待値は、このファイルの中の小さな判定（自分の設定と、祖先をたどる）から作る。サーバーの実装は使わない。
 //!
-//! MariaDB が要るので、ふだんの `cargo test` では走らない：
+//! 時間がかかるので、ふだんの `cargo test` では走らない。MariaDB と SQLite の2つがある：
 //!
 //! ```sh
-//! docker compose -f compose.dev.yml up -d          # リポジトリの最上位で
-//! cargo test --test access_matrix -- --ignored     # backend/ で
+//! cargo test --test access_matrix -- --ignored access_matrix_sqlite   # SQLite（Docker は要らない）
+//! docker compose -f compose.dev.yml up -d                              # リポジトリの最上位で
+//! cargo test --test access_matrix -- --ignored                         # 両方（backend/ で）
 //! ```
 //!
-//! DB の管理者の接続先は `BRIKRS_TEST_DB_URL`（既定は compose.dev.yml の root）。
+//! MariaDB の管理者の接続先は `BRIKRS_TEST_DB_URL`（既定は compose.dev.yml の root）。
 //! そこに `brikrs_test_<pid>` という DB を作り、終わったら消す。
+//! SQLite は作業フォルダ（一時フォルダ）の中に DB のファイルを作る。
 
 use std::{
     collections::HashSet,
@@ -262,14 +264,23 @@ impl Drop for Server {
 }
 
 struct Env {
+    /// MariaDB の管理者の接続先。`sqlite` なら SQLite（作業フォルダの中のファイル）
     db_url: String,
     db_name: String,
     work: PathBuf,
 }
 
 impl Env {
+    fn sqlite(&self) -> bool {
+        self.db_url.starts_with("sqlite")
+    }
+
     fn app_db_url(&self) -> String {
-        format!("{}/{}", self.db_url, self.db_name)
+        if self.sqlite() {
+            format!("sqlite://{}?mode=rwc", self.work.join("brikrs.db").display())
+        } else {
+            format!("{}/{}", self.db_url, self.db_name)
+        }
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -310,6 +321,9 @@ impl Env {
     }
 
     async fn create_db(&self) {
+        if self.sqlite() {
+            return; // サーバーの起動時に作られる（mode=rwc）
+        }
         let db = self.admin_db().await;
         // 前回のテストが途中で止まって残った DB を消す
         let rows = db
@@ -331,9 +345,31 @@ impl Env {
         .unwrap();
     }
 
-    async fn drop_db(&self) {
+    /// 前回の残りを消さずに、この DB だけを作る（2つ目のサーバー用）
+    async fn create_another_db(&self) {
+        if self.sqlite() {
+            return;
+        }
+        self.admin_db()
+            .await
+            .execute_unprepared(&format!(
+                "CREATE DATABASE `{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+                self.db_name
+            ))
+            .await
+            .unwrap();
+    }
+
+    async fn drop_database(&self) {
+        if self.sqlite() {
+            return; // 作業フォルダと一緒に消える
+        }
         let db = self.admin_db().await;
         let _ = db.execute_unprepared(&format!("DROP DATABASE IF EXISTS `{}`", self.db_name)).await;
+    }
+
+    async fn drop_db(&self) {
+        self.drop_database().await;
         let _ = std::fs::remove_dir_all(&self.work);
     }
 
@@ -830,9 +866,14 @@ async fn check_tokens(env: &Env, w: &World, fx: &Fixtures, rep: &mut Report) {
     w.c(Role::Owner).ok(Method::DELETE, &format!("/api/me/tokens/{revoked_id}"), json!(null)).await;
     let (expired_id, expired) = make_token(w, Role::Owner, "write").await;
     let db = Database::connect(env.app_db_url()).await.unwrap();
-    db.execute_unprepared(&format!("UPDATE api_tokens SET expires_at = NOW() - INTERVAL 1 MINUTE WHERE id = {expired_id}"))
-        .await
-        .unwrap();
+    // 日時はサーバーと同じ型（DateTime<Utc>）で渡す（SQLite は日時を文字列で比べる）
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE api_tokens SET expires_at = ? WHERE id = ?",
+        [(chrono::Utc::now() - chrono::Duration::minutes(1)).into(), expired_id.into()],
+    ))
+    .await
+    .unwrap();
     let bad = format!("brk_{}", "0".repeat(64));
     for (what, tok) in [("失効したトークン", revoked.as_str()), ("期限切れのトークン", expired.as_str()), ("無いトークン", bad.as_str())] {
         let c = Client::token(&w.base, tok);
@@ -2109,11 +2150,21 @@ async fn check_site_mode(w: &World, rep: &mut Report) {
 #[tokio::test]
 #[ignore = "MariaDB が要る（cargo test --test access_matrix -- --ignored）"]
 async fn access_matrix() {
+    run(std::env::var("BRIKRS_TEST_DB_URL").unwrap_or_else(|_| DEFAULT_DB_URL.into()), "mariadb").await;
+}
+
+#[tokio::test]
+#[ignore = "時間がかかる（cargo test --test access_matrix -- --ignored access_matrix_sqlite）"]
+async fn access_matrix_sqlite() {
+    run("sqlite".into(), "sqlite").await;
+}
+
+async fn run(db_url: String, tag: &str) {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let env = Env {
-        db_url: std::env::var("BRIKRS_TEST_DB_URL").unwrap_or_else(|_| DEFAULT_DB_URL.into()),
+        db_url,
         db_name: format!("brikrs_test_{}", std::process::id()),
-        work: std::env::temp_dir().join(format!("brikrs-access-matrix-{}", std::process::id())),
+        work: std::env::temp_dir().join(format!("brikrs-access-matrix-{tag}-{}", std::process::id())),
     };
     std::fs::create_dir_all(env.work.join("static")).unwrap();
     std::fs::create_dir_all(env.work.join("uploads")).unwrap();
@@ -2151,6 +2202,7 @@ async fn access_matrix() {
     check_board_owner_only(&w, &mut rep).await;
     check_site_mode(&w, &mut rep).await;
     check_board_replies(&w, &mut rep).await;
+    check_db_differences(&env, &w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;
@@ -2161,6 +2213,93 @@ async fn access_matrix() {
         rep.failures.len(),
         rep.checks,
         rep.failures.join("\n")
+    );
+}
+
+/// MariaDB と SQLite で動きが変わりうるところ（ROADMAP 段階8）。どちらの DB でも同じ結果になることを確かめる
+async fn check_db_differences(env: &Env, w: &World, rep: &mut Report) {
+    let admin = w.c(Role::Admin);
+    let enc = |q: &str| url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>();
+
+    // 検索：% _ \ は文字そのものとして当たる（SQLite には LIKE の既定のエスケープ文字が無い）
+    let a = w.create(Role::Admin, "記号100%_\\テスト", Vis::Public, None, "page", json!([])).await;
+    let b = w.create(Role::Admin, "記号100ab\\テスト", Vis::Public, None, "page", json!([])).await;
+    let c = w.create(Role::Admin, "記号100abcテスト", Vis::Public, None, "page", json!([])).await;
+    for (q, want) in [("記号100%", vec![a]), ("記号100_", vec![]), ("100%_", vec![a]), ("0%_\\", vec![a]), ("100ab\\", vec![b]), ("記号100", vec![a, b, c])] {
+        let (st, v) = admin.get(&format!("/api/search?q={}", enc(q))).await;
+        let mut got: Vec<i32> =
+            v.as_array().map(|a| a.iter().map(|h| h["id"].as_i64().unwrap() as i32).collect()).unwrap_or_default();
+        got.sort();
+        rep.eq(format!("検索 {q}"), (st, got), (200, want));
+    }
+
+    // ユーザー名・グループ名は大文字・小文字を区別しない（MariaDB の _ci と同じ）
+    let (st, _) = admin
+        .req(Method::POST, "/api/users", Some(json!({ "username": "ALICE", "display_name": "x", "password": PASSWORD })))
+        .await;
+    rep.eq("大文字のユーザー名は同じ名前として断る".into(), st, 400);
+    let res = reqwest::Client::new()
+        .post(format!("{}/api/login", w.base))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({ "username": "Alice", "password": PASSWORD }).to_string())
+        .send()
+        .await
+        .unwrap();
+    let st = res.status().as_u16();
+    let v: Value = serde_json::from_str(&res.text().await.unwrap()).unwrap_or_default();
+    rep.eq("大文字でもログインできる".into(), (st, v["user"]["username"].as_str()), (200, Some("alice")));
+    let (st, _) = admin.req(Method::POST, "/api/groups", Some(json!({ "name": "g" }))).await;
+    rep.eq("小文字のグループ名は同じ名前として断る".into(), st, 400);
+
+    // 長すぎる値はサーバーで断る（SQLite は varchar の長さを見ない）
+    let long = |n: usize| "あ".repeat(n);
+    for (what, path, body) in [
+        ("タイトル", "/api/pages", json!({ "title": long(256) })),
+        ("ユーザー名", "/api/users", json!({ "username": "a".repeat(65), "display_name": "x", "password": PASSWORD })),
+        ("表示名", "/api/users", json!({ "username": "longname", "display_name": long(129), "password": PASSWORD })),
+        ("グループ名", "/api/groups", json!({ "name": long(65) })),
+    ] {
+        let (st, _) = admin.req(Method::POST, path, Some(body)).await;
+        rep.eq(format!("長すぎる{what}"), st, 400);
+    }
+
+    // アクセス解析・ログイン監視：期間の始まりより前は数えない。日付は閲覧している人のタイムゾーンで区切る
+    let db = Database::connect(env.app_db_url()).await.unwrap();
+    let old = chrono::Utc::now() - chrono::Duration::days(30);
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO login_attempts (username, kind, success, created_at) VALUES (?, 'password', ?, ?)",
+        ["old-attempt".into(), false.into(), old.into()],
+    ))
+    .await
+    .unwrap();
+    let (st, _) = Client::new(&w.base)
+        .req(Method::POST, "/api/login", Some(json!({ "username": "new-attempt", "password": "wrong-password" })))
+        .await;
+    rep.eq("ログインの失敗".into(), st, 400);
+    let guest = Client::new(&w.base);
+    let vid = "00000000-0000-0000-0000-000000000001";
+    let (st, _) = guest
+        .req(Method::POST, "/api/pageview", Some(json!({ "path": "/p/1", "visitor_id": vid, "session_id": vid })))
+        .await;
+    rep.eq("ページビューの記録".into(), st, 204);
+    let today = (chrono::Utc::now() + chrono::Duration::minutes(540)).date_naive().to_string();
+    let (st, v) = admin.get("/api/admin/logins?days=7&tz=540").await;
+    let recent: Vec<&str> =
+        v["recent_failures"].as_array().map(|a| a.iter().filter_map(|r| r["username"].as_str()).collect()).unwrap_or_default();
+    rep.eq(
+        "ログイン監視 期間の外・中".into(),
+        (st, recent.contains(&"old-attempt"), recent.contains(&"new-attempt")),
+        (200, false, true),
+    );
+    let day = v["daily_failures"].as_array().and_then(|a| a.iter().find(|d| d["date"] == today.as_str()).cloned());
+    rep.eq("ログイン監視 今日の失敗".into(), day.is_some_and(|d| d["failures"].as_i64() >= Some(1)), true);
+    let (st, v) = admin.get("/api/admin/access?days=7&tz=540").await;
+    let day = v["daily"].as_array().and_then(|a| a.iter().find(|d| d["date"] == today.as_str()).cloned());
+    rep.eq(
+        "アクセス解析 今日のページビュー".into(),
+        (st, day.is_some_and(|d| d["pageviews"].as_i64() >= Some(1))),
+        (200, true),
     );
 }
 
@@ -2408,12 +2547,7 @@ async fn check_parent_login(env: &Env, rep: &mut Report) {
     let child_env = Env { db_url: env.db_url.clone(), db_name: format!("{}_child", env.db_name), work: env.work.join("child") };
     std::fs::create_dir_all(child_env.work.join("static")).unwrap();
     std::fs::copy(env.work.join("static/index.html"), child_env.work.join("static/index.html")).unwrap();
-    child_env
-        .admin_db()
-        .await
-        .execute_unprepared(&format!("CREATE DATABASE `{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", child_env.db_name))
-        .await
-        .unwrap();
+    child_env.create_another_db().await;
     child_env.create_admin();
     let child = child_env
         .serve_with(&[
@@ -2533,9 +2667,5 @@ async fn check_parent_login(env: &Env, rep: &mut Report) {
 
     drop(child);
     drop(parent);
-    let _ = child_env
-        .admin_db()
-        .await
-        .execute_unprepared(&format!("DROP DATABASE IF EXISTS `{}`", child_env.db_name))
-        .await;
+    child_env.drop_database().await;
 }

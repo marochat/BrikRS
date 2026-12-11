@@ -8,8 +8,10 @@ use axum::{
     extract::DefaultBodyLimit,
     http::{HeaderName, HeaderValue, header},
 };
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
-use sea_orm_migration::MigratorTrait;
+use sea_orm::{
+    ConnectOptions, Database, DatabaseConnection,
+    sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous},
+};
 use tower_http::{
     services::ServeDir,
     set_header::SetResponseHeaderLayer,
@@ -66,11 +68,25 @@ fn env_flag(key: &str) -> bool {
 
 async fn connect() -> anyhow::Result<DatabaseConnection> {
     let url = std::env::var("DATABASE_URL").context("DATABASE_URL が未設定です")?;
+    let sqlite = url.starts_with("sqlite:");
     let mut opt = ConnectOptions::new(url);
-    // 常駐メモリを抑えるため接続数は少なめ
-    opt.max_connections(5).min_connections(1).sqlx_logging(false);
+    opt.sqlx_logging(false);
+    if sqlite {
+        // SQLite は接続を1本にして、書き込みを1つずつにする。複数の接続だと、読んでから書くトランザクションが
+        // ほかの書き込みとぶつかったときに待たずに SQLITE_BUSY で失敗し、SELECT … FOR UPDATE も効かない
+        // （ROADMAP 段階8）。身内規模ならクエリはどれも速く、読み込みの順番待ちも問題にならない
+        opt.max_connections(1).min_connections(1).map_sqlx_sqlite_opts(|o| {
+            o.journal_mode(SqliteJournalMode::Wal)
+                .synchronous(SqliteSynchronous::Normal)
+                .busy_timeout(std::time::Duration::from_secs(5))
+                .foreign_keys(true)
+        });
+    } else {
+        // 常駐メモリを抑えるため接続数は少なめ
+        opt.max_connections(5).min_connections(1);
+    }
     let db = Database::connect(opt).await?;
-    migration::Migrator::up(&db, None).await?;
+    migration::up(&db).await?;
     Ok(db)
 }
 
@@ -103,6 +119,8 @@ const USAGE: &str = "\
                                                     --dry-run は何をするかの表示だけ）
   brikrs reset-totp <username>                  2段階認証を解除する（認証アプリを失くした管理者の救済用）
   brikrs page <list|get|export|post> ...         ページの読み出し・投稿（詳しくは brikrs page --help）
+  brikrs backup <出力先のファイル>                 SQLite の DB を1つのファイルに書き出す（動いている最中でもよい。
+                                                    出力先がすでにあれば断る。MariaDB では mariadb-dump を使う）
   brikrs mail-test                              承認待ちコメントの通知の宛先（COMMENT_NOTIFY_TO）へ試しのメールを送る
   brikrs healthcheck                            起動中のサーバーに問い合わせる（コンテナのヘルスチェック用）
   brikrs --version                              バージョンを表示";
@@ -161,6 +179,7 @@ async fn main() -> anyhow::Result<()> {
             println!("{username} の2段階認証を解除しました（ログイン中の端末もログアウトされます）");
             Ok(())
         }
+        Some("backup") => backup_cmd(args.get(1).context(USAGE)?).await,
         Some("mail-test") => mail_test().await,
         Some("healthcheck") => healthcheck().await,
         Some("--version" | "-V" | "version") => {
@@ -172,6 +191,26 @@ async fn main() -> anyhow::Result<()> {
             bail!("不明なコマンドです")
         }
     }
+}
+
+/// SQLite の DB を書き出す（VACUUM INTO）。WAL の DB ファイルをそのままコピーするのは、動いている最中だと
+/// 書きかけの状態を取りうるので安全ではない。VACUUM INTO は読み込みのトランザクションの中で1つの DB ファイルを作る
+async fn backup_cmd(out: &str) -> anyhow::Result<()> {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let path = std::path::Path::new(out);
+    if path.exists() {
+        bail!("{out} はすでにあります（上書きはしません）");
+    }
+    let db = connect().await?;
+    if db.get_database_backend() != DbBackend::Sqlite {
+        bail!("backup は SQLite 用です。MariaDB は mariadb-dump などで取ってください");
+    }
+    db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite, "VACUUM INTO ?", [out.into()]))
+        .await
+        .with_context(|| format!("{out} への書き出し"))?;
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    println!("{out} に書き出しました（{size} バイト）");
+    Ok(())
 }
 
 async fn seed_cmd(args: &[String]) -> anyhow::Result<()> {

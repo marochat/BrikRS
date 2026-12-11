@@ -9,7 +9,7 @@ use axum::{
 };
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
-    QuerySelect,
+    QuerySelect, sea_query::LikeExpr,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +41,8 @@ pub struct Hit {
     snippet: String,
 }
 
-/// LIKE の特殊文字を無効化する（MariaDB の既定のエスケープ文字は \）
+/// LIKE の特殊文字を無効化する。エスケープ文字は \（SQLite には既定のエスケープ文字が無いので、
+/// 使う側で `ESCAPE '\'` を付ける。[`like`]）
 fn like_pattern(term: &str) -> String {
     let mut s = String::with_capacity(term.len() + 2);
     s.push('%');
@@ -53,6 +54,11 @@ fn like_pattern(term: &str) -> String {
     }
     s.push('%');
     s
+}
+
+/// `ESCAPE '\'` 付きの LIKE。MariaDB では既定と同じ、SQLite ではこれが無いと \% \_ が効かない
+fn like(pat: &str) -> LikeExpr {
+    LikeExpr::new(pat).escape('\\')
 }
 
 /// 最初に見つかった語の前後を切り出す
@@ -111,8 +117,8 @@ pub async fn hits(db: &DatabaseConnection, acc: &Access, q: &str) -> AppResult<V
         let pat = like_pattern(t);
         cond = cond.add(
             Condition::any()
-                .add(page::Column::Title.like(pat.as_str()))
-                .add(page::Column::SearchText.like(pat.as_str())),
+                .add(page::Column::Title.like(like(&pat)))
+                .add(page::Column::SearchText.like(like(&pat))),
         );
     }
     let rows = page::Entity::find()
@@ -147,6 +153,15 @@ mod tests {
     #[test]
     fn escapes_like_wildcards() {
         assert_eq!(like_pattern("100%_a\\b"), "%100\\%\\_a\\\\b%");
+    }
+
+    /// どちらの DB でも ESCAPE を付ける（SQLite には既定のエスケープ文字が無い）
+    #[test]
+    fn like_has_escape_clause() {
+        use sea_orm::{DbBackend, QueryTrait};
+        let sql = |b| page::Entity::find().filter(page::Column::Title.like(like("%a%"))).build(b).sql;
+        assert!(sql(DbBackend::MySql).ends_with(r"LIKE ? ESCAPE '\\'"), "{}", sql(DbBackend::MySql));
+        assert!(sql(DbBackend::Sqlite).ends_with(r"LIKE ? ESCAPE '\'"), "{}", sql(DbBackend::Sqlite));
     }
 
     #[test]

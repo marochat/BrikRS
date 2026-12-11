@@ -210,8 +210,16 @@ fn period(q: &PeriodQuery) -> (DateTime<Utc>, NaiveDate, NaiveDate, i64) {
     (start_utc, start, today, tz)
 }
 
-fn stmt(sql: &str, values: Vec<SqlValue>) -> Statement {
-    Statement::from_sql_and_values(DbBackend::MySql, sql, values)
+fn stmt(db: &impl ConnectionTrait, sql: &str, values: Vec<SqlValue>) -> Statement {
+    Statement::from_sql_and_values(db.get_database_backend(), sql, values)
+}
+
+/// 日付（閲覧している人のタイムゾーン）で区切る式。値の1つ目に、UTC からのずれ（分）を渡す
+fn local_date(db: &impl ConnectionTrait) -> &'static str {
+    match db.get_database_backend() {
+        DbBackend::Sqlite => "date(created_at, ? || ' minutes')",
+        _ => "DATE(DATE_ADD(created_at, INTERVAL ? MINUTE))",
+    }
 }
 
 async fn rows(
@@ -219,11 +227,11 @@ async fn rows(
     sql: &str,
     values: Vec<SqlValue>,
 ) -> AppResult<Vec<sea_orm::QueryResult>> {
-    Ok(db.query_all_raw(stmt(sql, values)).await?)
+    Ok(db.query_all_raw(stmt(db, sql, values)).await?)
 }
 
 async fn count(db: &impl ConnectionTrait, sql: &str, values: Vec<SqlValue>) -> AppResult<i64> {
-    Ok(match db.query_one_raw(stmt(sql, values)).await? {
+    Ok(match db.query_one_raw(stmt(db, sql, values)).await? {
         Some(r) => r.try_get_by_index::<i64>(0)?,
         None => 0,
     })
@@ -247,7 +255,8 @@ pub async fn access_summary(
 ) -> AppResult<Json<Value>> {
     let (start, start_date, end_date, tz) = period(&q);
     let db = &st.db;
-    let s = || SqlValue::from(start.naive_utc());
+    // 列と同じ型（DateTime<Utc>）で渡す。SQLite は日時を文字列で比べるので、書式をそろえる必要がある
+    let s = || SqlValue::from(start);
 
     let total_pageviews = count(
         db,
@@ -276,8 +285,11 @@ pub async fn access_summary(
 
     let daily: Vec<Value> = rows(
         db,
-        "SELECT DATE(DATE_ADD(created_at, INTERVAL ? MINUTE)) AS d, COUNT(*) AS pv, COUNT(DISTINCT visitor_id) AS uv
-         FROM access_logs WHERE is_bot = 0 AND created_at >= ? GROUP BY d ORDER BY d",
+        &format!(
+            "SELECT {} AS d, COUNT(*) AS pv, COUNT(DISTINCT visitor_id) AS uv
+             FROM access_logs WHERE is_bot = 0 AND created_at >= ? GROUP BY d ORDER BY d",
+            local_date(db)
+        ),
         vec![tz.into(), s()],
     )
     .await?
@@ -387,7 +399,8 @@ pub async fn login_summary(
 ) -> AppResult<Json<Value>> {
     let (start, start_date, end_date, tz) = period(&q);
     let db = &st.db;
-    let s = || SqlValue::from(start.naive_utc());
+    // 列と同じ型（DateTime<Utc>）で渡す。SQLite は日時を文字列で比べるので、書式をそろえる必要がある
+    let s = || SqlValue::from(start);
 
     let total = count(
         db,
@@ -416,8 +429,11 @@ pub async fn login_summary(
 
     let daily_failures: Vec<Value> = rows(
         db,
-        "SELECT DATE(DATE_ADD(created_at, INTERVAL ? MINUTE)) AS d, COUNT(*) AS n
-         FROM login_attempts WHERE success = 0 AND created_at >= ? GROUP BY d ORDER BY d",
+        &format!(
+            "SELECT {} AS d, COUNT(*) AS n
+             FROM login_attempts WHERE success = 0 AND created_at >= ? GROUP BY d ORDER BY d",
+            local_date(db)
+        ),
         vec![tz.into(), s()],
     )
     .await?

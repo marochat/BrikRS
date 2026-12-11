@@ -581,6 +581,17 @@
   - ベースラインと MariaDB のスキーマが一致する（テスト）
   - 検索で `%` `_` `\` を含む語がそのまま当たる。`Admin` と `admin` を別のユーザーとして作れない
   - 手で：`compose.sqlite.example.yml` で立ち上げ、初回のサンプルページ・admin の作成、画像のアップロード、`brikrs backup` で取ったファイルからの復元
+- **実施**（2026-12-11）
+  - 設計の判断
+    - ベースライン `m20261211_000001_sqlite_baseline`：0.31 の MariaDB のスキーマを手で書き起こした。MariaDB の LONGTEXT は text、access_logs・login_attempts の id は pk_auto（SQLite の AUTOINCREMENT は INTEGER の主キーだけ。SQLite の INTEGER は 64bit）。`migration::up` が接続先で Migrator を選ぶ
+    - ユーザー名は `COLLATE NOCASE`。あわせてグループ名も（MariaDB では一意の判定が大文字・小文字を区別しないため）
+    - 接続の設定は sea-orm の `map_sqlx_sqlite_opts`（接続を作り直しても pragma が付く）
+    - `api/monitor.rs`：DB ごとの式は日付で区切る1か所（`local_date`）だけ。**もう1つ見つかった違い**：期間の始まりを `NaiveDateTime` で渡していた。SQLite では列の値（`DateTime<Utc>` の RFC 3339、`T` 区切り）と書式が違い、文字列として比べるので結果がずれる。列と同じ `DateTime<Utc>` で渡すようにした（MariaDB は同じ動き）
+    - トランザクションの中で `state.db` を使って止まる箇所は無かった（SQLite の結合テストと、トランザクション 11 か所のコードの確認）
+    - libsqlite3-sys：sqlx 0.9.0 は 0.38 未満しか受け付けないので、sqlx を 0.9.1 に上げて 0.40.0 にした
+  - 結合テスト（4151 → 4169 件、MariaDB と SQLite の両方で通る）。ESCAPE を外すと SQLite 版の検索の確認が失敗することも確かめた
+  - `tests/schema_parity.rs`：列 143・索引 15・外部キー 24 が一致（sea-orm の管理表 seaql_migrations は比べない）
+  - 手で（Mac、arm64 のイメージ）：SQLite のコンテナで、初回のサンプルページの作成、`create-user`、大文字のユーザー名でのログイン、画像のアップロード、検索、`brikrs backup`（動いている最中）、止めてバックアップのファイルに置き換えての復元（後から作ったページが消え、画像・ログインはそのまま）。イメージは約73MB
 
 ### 8-2 必要になったら
 

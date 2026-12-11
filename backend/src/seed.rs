@@ -279,6 +279,22 @@ fn specs() -> Vec<Spec> {
             ..page("post4", Some("timeline"), "", "", post4)
         },
         Spec {
+            layout: "board",
+            ..page("board", None, "雑談掲示板", "🗨️", board)
+        },
+        Spec {
+            hours_ago: 48,
+            ..page("thread", Some("board"), "掲示板の使い方", "", thread)
+        },
+        Spec {
+            hours_ago: 20,
+            ..page("reply1", Some("thread"), "", "", reply1)
+        },
+        Spec {
+            hours_ago: 2,
+            ..page("reply2", Some("reply1"), "", "", reply2)
+        },
+        Spec {
             is_draft: true,
             ..page("draft", None, "下書きのサンプル", "📝", draft)
         },
@@ -334,6 +350,11 @@ fn welcome(c: &Ctx) -> Vec<Value> {
         ),
         check(
             false,
+            "{{board}} の「{{thread}}」に返信する。「❝ 引用して返信」も試す",
+            c,
+        ),
+        check(
+            false,
             "「管理」の「サイト」で、サイトのタイトルとロゴの下の一文を変える",
             c,
         ),
@@ -365,7 +386,7 @@ fn welcome(c: &Ctx) -> Vec<Value> {
                 ],
                 &[
                     "発信する",
-                    "タイムライン（ミニブログ）、返信、予約投稿、月別アーカイブ、ゲストコメント（承認制）、リアクション、Atom フィード、共有カード、sitemap.xml",
+                    "タイムライン（ミニブログ）、掲示板（スレッド・番号付きの返信・未読）、返信、予約投稿、月別アーカイブ、ゲストコメント（承認制）、リアクション、新着の印、Atom フィード、共有カード、sitemap.xml",
                 ],
                 &["探す", "検索、ハッシュタグ、最近の更新、バックリンク、目次"],
                 &[
@@ -378,7 +399,7 @@ fn welcome(c: &Ctx) -> Vec<Value> {
                 ],
                 &[
                     "管理する",
-                    "ユーザー（API 専用ユーザーも）、グループ、サイトの設定、コメントの承認（メール通知）、アクセス解析、ログイン監視、OAuth クライアント",
+                    "ユーザー（API 専用ユーザーも）、グループ、サイトの設定・サイトの形（wiki／掲示板）、コメントの承認（メール通知）、アクセス解析、ログイン監視、OAuth クライアント、複数の BrikRS を親の管理者でまとめる",
                 ],
             ],
             c,
@@ -389,6 +410,7 @@ fn welcome(c: &Ctx) -> Vec<Value> {
         ul("{{spec}} — 作りと仕様、制限値", c),
         ul("{{admin}} — 最初の設定、バックアップ、コマンド", c),
         ul("{{timeline}} — ミニブログとして使う例", c),
+        ul("{{board}} — 掲示板として使う例", c),
         quote(
             "サンプルが不要になったら、各ページの「…」メニューから「ゴミ箱へ」で消せます（ゴミ箱は30日で自動的に空になります）。",
             c,
@@ -568,7 +590,40 @@ fn guide(c: &Ctx) -> Vec<Value> {
             c,
         ),
         ul(
+            "**新着**：前にタイムラインを開いたあとの投稿・返信の数を、サイドバーに「新着 N」で出し、投稿・返信に「NEW」を付けます（自分の投稿は数えません）。「最近の更新」の先頭にも「タイムラインの新着」が出ます",
+            c,
+        ),
+        ul(
             "**ゲストコメント・リアクション**：管理の「サイト」と、タイムラインのページの「…」メニューの両方で有効にすると、ログインしていない人もコメント（管理者の承認制）と 👍 ❤️ 😂 😮 🎉 のリアクションができます",
+            c,
+        ),
+        h(2, "掲示板", c),
+        ul(
+            "「…」メニューの表示形式で「掲示板」にすると、直下の子ページがスレッド、その下が返信になります（例：{{board}}）。タイムラインとはいつでも切り替えられます（データは同じ）",
+            c,
+        ),
+        ul(
+            "掲示板のページには、スレッドが最後の返信の新しい順に並びます（返信数・最後の返信・「未読 N」「NEW」の印）。「＋ 新しいスレッド」でタイトルと本文を書いて立てます",
+            c,
+        ),
+        ul(
+            "スレッドでは、返信を古い順に番号付きで一列に並べます。返信への返信には「>> 番号」が付き、マウスを乗せると返信先を、押すとその返信を表示します。各返信の「💬 返信」「❝ 引用して返信」と、下の「スレッドに返信する」から書きます",
+            c,
+        ),
+        ul(
+            "スレッドを開くと、前に開いたあとの最初の返信（「NEW」の付いたもの）の辺りから表示します。長いスレッドは見ている辺りだけを読み、上下にスクロールすると続きを読みます",
+            c,
+        ),
+        ul(
+            "掲示板・スレッド・返信のページでは、ログインしている人は閲覧・編集の切り替えなしで書けます",
+            c,
+        ),
+        ul(
+            "**投稿は書いた人だけが編集**：掲示板の「…」メニューの「✍ 投稿は書いた人だけが編集」をオンにすると、スレッド・返信を編集・移動・ゴミ箱へ移せるのは、書いた人と管理者だけになります（返信は誰でも書けます）",
+            c,
+        ),
+        ul(
+            "**サイトの形**：管理画面の「サイト」で「掲示板」にすると、サイト全体が掲示板向けの見た目になります（サイドバーの一番上に掲示板の案内、トップは「新着スレッド」、ページのツリーは管理者にだけ出す）",
             c,
         ),
         h(2, "履歴・ゴミ箱・同時編集", c),
@@ -625,7 +680,7 @@ fn guide(c: &Ctx) -> Vec<Value> {
                 &["`Ctrl+K` / `⌘K`", "検索"],
                 &["`/`", "ブロックの挿入メニュー"],
                 &["`@`", "ページへのリンク"],
-                &["`Ctrl+Enter`", "タイムラインに投稿"],
+                &["`Ctrl+Enter`", "タイムラインに投稿・掲示板に返信"],
                 &["`Tab` / `Shift+Tab`", "リストの字下げ / 戻す"],
             ],
             c,
@@ -718,7 +773,10 @@ fn spec(c: &Ctx) -> Vec<Value> {
                     "バックエンド",
                     "Rust / axum / SeaORM（実行ファイル1つ、常駐メモリ十数MB）",
                 ],
-                &["データベース", "MariaDB"],
+                &[
+                    "データベース",
+                    "MariaDB か SQLite（`DATABASE_URL` の書き方で切り替える。SQLite ならコンテナ1つだけで動く）",
+                ],
                 &[
                     "フロントエンド",
                     "React / TypeScript / BlockNote（編集画面）/ Bootstrap",
@@ -746,7 +804,15 @@ fn spec(c: &Ctx) -> Vec<Value> {
             c,
         ),
         ul(
+            "掲示板も同じ形で、スレッドは「掲示板表示のページの子ページ」、返信はその下の子ページ。番号は見ている人に見える返信だけで、表示のたびに振る",
+            c,
+        ),
+        ul(
             "データベースの行も子ページ。列の定義は親ページ、値は行のページに持つ",
+            c,
+        ),
+        ul(
+            "タイムライン・スレッドを最後に開いた時刻は、ログイン中はサーバーに、ゲストはブラウザに残す（「新着」「未読」「NEW」に使う）",
             c,
         ),
         ul(
@@ -779,6 +845,10 @@ fn spec(c: &Ctx) -> Vec<Value> {
             c,
         ),
         ul(
+            "掲示板で「投稿は書いた人だけが編集」をオンにすると、スレッド・返信を変えられるのは書いた人と管理者だけ",
+            c,
+        ),
+        ul(
             "見られない人には、そのページ（と、その子孫）はツリー・検索・最近の更新・フィード・共有カードのどこにも出ない（URL を直接開いても「見つかりません」）",
             c,
         ),
@@ -806,6 +876,10 @@ fn spec(c: &Ctx) -> Vec<Value> {
         ),
         ul(
             "claude.ai・Gemini 向けの OAuth は、事前に登録したクライアントだけ。PKCE（S256）必須で、許可するときに現在のパスワードが要る",
+            c,
+        ),
+        ul(
+            "「親の管理者でログイン」では、子は親のユーザー id で結びつける（ユーザー名では結びつけない）。親で管理者でなくなれば、子でも定期的な確認（既定15分）で管理者でなくなる",
             c,
         ),
         ul(
@@ -848,6 +922,7 @@ fn spec(c: &Ctx) -> Vec<Value> {
                 &["Gist", "合計 256KB・20ファイルまで"],
                 &["アイコン", "128×128 の JPEG、32KB まで"],
                 &["予約投稿", "1年先まで（タイムラインの直下の投稿だけ）"],
+                &["掲示板", "スレッドの一覧は20件ずつ、返信は50件ずつ読む"],
                 &[
                     "API トークン",
                     "1人20個まで。1分120回まで（`API_RATE_LIMIT`）",
@@ -861,6 +936,7 @@ fn spec(c: &Ctx) -> Vec<Value> {
                 &["URL", "内容"],
                 &["`/p/ページ番号`", "ページ"],
                 &["`/recent`", "最近の更新"],
+                &["`/threads`", "新着スレッド（すべての掲示板。`?unread=1` で未読だけ）"],
                 &[
                     "`/p/ページ番号?month=2026-10`",
                     "タイムラインの月別アーカイブ",
@@ -897,7 +973,7 @@ fn admin(c: &Ctx) -> Vec<Value> {
         check(false, "「管理」の「ユーザー」で編集者を追加する", c),
         check(
             false,
-            "「管理」の「サイト」で、サイトのタイトルとロゴの下の一文、ゲストコメント・リアクションの受け付けを決める",
+            "「管理」の「サイト」で、サイトのタイトルとロゴの下の一文、サイトの形（wiki／掲示板）、ゲストコメント・リアクションの受け付けを決める",
             c,
         ),
         check(
@@ -910,7 +986,7 @@ fn admin(c: &Ctx) -> Vec<Value> {
             "ゲストコメントを受け付けるなら、承認待ちのメール通知（SMTP の設定）を入れて `brikrs mail-test` で確かめる",
             c,
         ),
-        check(false, "DB と画像のバックアップを設定する", c),
+        check(false, "DB と画像のバックアップを設定する（下の「バックアップ」）", c),
         h(2, "管理画面", c),
         table(
             &[
@@ -925,7 +1001,7 @@ fn admin(c: &Ctx) -> Vec<Value> {
                 ],
                 &[
                     "サイト",
-                    "サイトのタイトル、ロゴの下の一文、ゲストコメント・CAPTCHA・リアクションのスイッチ、sitemap.xml に投稿を入れるか",
+                    "サイトのタイトル、ロゴの下の一文、サイトの形（wiki／掲示板）、ゲストコメント・CAPTCHA・リアクションのスイッチ、「最近の更新」のタイムラインの新着の日数、sitemap.xml に投稿を入れるか",
                 ],
                 &[
                     "コメント",
@@ -941,7 +1017,7 @@ fn admin(c: &Ctx) -> Vec<Value> {
                 ],
                 &[
                     "OAuth",
-                    "claude.ai・Gemini のコネクタ用のクライアントの登録・無効化（`MCP_ENABLED` と `PUBLIC_URL` があるとき）",
+                    "claude.ai・Gemini のコネクタや、子の BrikRS（親の管理者でログイン）のクライアントの登録・無効化（`MCP_ENABLED` か `OAUTH_ENABLED`、と `PUBLIC_URL` があるとき）",
                 ],
             ],
             c,
@@ -949,13 +1025,16 @@ fn admin(c: &Ctx) -> Vec<Value> {
         h(2, "コマンド", c),
         code(
             "bash",
-            "# 管理者を作る（パスワードを聞かれる）\ndocker compose exec -it brikrs_app /app/brikrs create-user admin --admin --name 管理者\n\n# API 専用ユーザーを作る（パスワードなし。トークンは管理画面で作る）\ndocker compose exec brikrs_app /app/brikrs create-user claude --api-only\n\n# 2段階認証を解除する（認証アプリを失くしたとき）\ndocker compose exec brikrs_app /app/brikrs reset-totp admin\n\n# 掃除（ゴミ箱・古い履歴・未使用の画像）を今すぐ実行\ndocker compose exec brikrs_app /app/brikrs maintenance\n\n# サンプルページを追加する\ndocker compose exec brikrs_app /app/brikrs seed\n\n# 承認待ちの通知メールを試しに送る\ndocker compose exec brikrs_app /app/brikrs mail-test\n\n# ページの一覧・読み出し・投稿（自動投稿用。標準入力は Markdown）\ndocker compose exec brikrs_app /app/brikrs page list\ndocker compose exec brikrs_app /app/brikrs page get 1\ndocker compose exec brikrs_app /app/brikrs page thread <投稿のページ番号>\necho '本文' | docker compose exec -T brikrs_app /app/brikrs page post --user admin --parent <タイムラインのページ番号>\necho '本文' | docker compose exec -T brikrs_app /app/brikrs page post --user admin --parent <タイムラインのページ番号> --publish-at 2026-12-24T09:00:00+09:00",
+            "# 管理者を作る（パスワードを聞かれる）\ndocker compose exec -it brikrs_app /app/brikrs create-user admin --admin --name 管理者\n\n# API 専用ユーザーを作る（パスワードなし。トークンは管理画面で作る）\ndocker compose exec brikrs_app /app/brikrs create-user claude --api-only\n\n# 2段階認証を解除する（認証アプリを失くしたとき）\ndocker compose exec brikrs_app /app/brikrs reset-totp admin\n\n# 掃除（ゴミ箱・古い履歴・未使用の画像）を今すぐ実行\ndocker compose exec brikrs_app /app/brikrs maintenance\n\n# サンプルページを追加する\ndocker compose exec brikrs_app /app/brikrs seed\n\n# SQLite の DB を1つのファイルに書き出す（動いている最中でよい）\ndocker compose exec brikrs_app /app/brikrs backup /data/backup-20261211.db\n\n# 承認待ちの通知メールを試しに送る\ndocker compose exec brikrs_app /app/brikrs mail-test\n\n# ページの一覧・読み出し・投稿（自動投稿用。標準入力は Markdown）\ndocker compose exec brikrs_app /app/brikrs page list\ndocker compose exec brikrs_app /app/brikrs page get 1\ndocker compose exec brikrs_app /app/brikrs page thread <投稿のページ番号>\necho '本文' | docker compose exec -T brikrs_app /app/brikrs page post --user admin --parent <タイムラインのページ番号>\necho '本文' | docker compose exec -T brikrs_app /app/brikrs page post --user admin --parent <タイムラインのページ番号> --publish-at 2026-12-24T09:00:00+09:00",
         ),
         h(2, "主な設定（環境変数）", c),
         table(
             &[
                 &["名前", "内容"],
-                &["`DATABASE_URL`", "MariaDB の接続先"],
+                &[
+                    "`DATABASE_URL`",
+                    "DB の接続先。MariaDB は `mysql://ユーザー:パスワード@ホスト:3306/brikrs`、SQLite は `sqlite:///data/brikrs.db?mode=rwc`",
+                ],
                 &[
                     "`PUBLIC_URL`",
                     "公開する URL（例：https://wiki.example.org）",
@@ -999,6 +1078,14 @@ fn admin(c: &Ctx) -> Vec<Value> {
                     "サーバーの `/mcp` と、claude.ai・Gemini 向けの OAuth を有効にする（既定 false）",
                 ],
                 &[
+                    "`OAUTH_ENABLED`",
+                    "`/mcp` を使わずに OAuth だけを有効にする（子の BrikRS に「このサイトの管理者でログイン」させるとき）",
+                ],
+                &[
+                    "`PARENT_URL` ほか",
+                    "子の BrikRS で「親の管理者でログイン」を使う（`PARENT_CLIENT_ID`・`PARENT_CLIENT_SECRET`・`PARENT_CHECK_SECS`）",
+                ],
+                &[
                     "`API_RATE_LIMIT`・`API_AUTH_FAIL_LIMIT`",
                     "API トークンの回数制限（既定 1分120回）と、認証の失敗の制限（既定 IP ごとに15分20回）",
                 ],
@@ -1015,7 +1102,19 @@ fn admin(c: &Ctx) -> Vec<Value> {
         ),
         h(2, "バックアップ", c),
         ul(
-            "DB（MariaDB の brikrs データベース）と、画像の置き場所（コンテナの `/data`）の両方が必要です",
+            "DB と、画像の置き場所（コンテナの `/data` の `uploads`・`branding`）の両方が必要です",
+            c,
+        ),
+        ul(
+            "MariaDB：brikrs データベースを `mariadb-dump` などで取ります",
+            c,
+        ),
+        ul(
+            "SQLite：`brikrs backup <出力先>` で1つのファイルに書き出します（上の「コマンド」）。動いている最中に DB のファイル（`brikrs.db`）をそのままコピーしないでください（書きかけの状態を取ることがあります）",
+            c,
+        ),
+        ul(
+            "SQLite で戻すとき：止めてから `brikrs.db` をバックアップのファイルで置き換え、`brikrs.db-wal`・`brikrs.db-shm` があれば消して起動します",
             c,
         ),
         quote(
@@ -1071,6 +1170,40 @@ fn post4(c: &Ctx) -> Vec<Value> {
             c,
         ),
     ]
+}
+
+fn board(c: &Ctx) -> Vec<Value> {
+    vec![p(
+        "掲示板表示のページです。子ページがスレッドとして、最後の返信の新しい順に並びます。「＋ 新しいスレッド」でスレッドを立て、スレッドの中では返信が番号付きで古い順に並びます。",
+        c,
+    )]
+}
+
+fn thread(c: &Ctx) -> Vec<Value> {
+    vec![
+        p("掲示板のサンプルのスレッドです。", c),
+        ul("下の「スレッドに返信する」か、各返信の「💬 返信」から返信できます", c),
+        ul("「❝ 引用して返信」は、その返信の本文を引用にして書き始めます", c),
+        ul("返信への返信には「>> 番号」が付きます。マウスを乗せると返信先が出ます", c),
+        p(
+            "サイト全体を掲示板として使うなら、管理画面の「サイト」で「サイトの形」を「掲示板」にします。",
+            c,
+        ),
+    ]
+}
+
+fn reply1(c: &Ctx) -> Vec<Value> {
+    vec![p(
+        "返信のサンプルです。返信もふつうのページなので、検索・履歴・ゴミ箱がそのまま使えます。",
+        c,
+    )]
+}
+
+fn reply2(c: &Ctx) -> Vec<Value> {
+    vec![p(
+        "返信への返信のサンプルです。上に「>> 1」が付いています。前に開いたあとに増えた返信には「NEW」が付き、掲示板の一覧には「未読 N」が出ます。",
+        c,
+    )]
 }
 
 fn draft(c: &Ctx) -> Vec<Value> {

@@ -1,0 +1,31 @@
+# SQLite で動かすひな形（MariaDB が要らない、BrikRS のコンテナ1つだけの形）。brikrs/ ディレクトリに compose.yml として置く想定
+# - DB は ./data/brikrs.db（アップロード画像と同じ ./data）。初回の起動で作られる
+# - バックアップ：動いている最中に DB ファイルをそのままコピーしない（書きかけの状態を取りうる）。brikrs backup で1つのファイルに書き出す
+#     docker compose exec brikrs_app /app/brikrs backup /data/backup-$(date +%Y%m%d).db
+#   書き出したファイルと ./data/uploads・./data/branding を取っておけば戻せる
+# - 戻す：止めてから（docker compose down）、./data/brikrs.db をバックアップのファイルで置き換え、
+#   ./data/brikrs.db-wal と ./data/brikrs.db-shm があれば消して、起動する
+# - 最初の管理者：docker compose exec brikrs_app /app/brikrs create-user admin --admin   ← パスワードを入力
+# - そのほかの環境変数は compose.example.yml と同じ
+services:
+  brikrs_app:
+    image: brikrs:${BRIKRS_TAG:-latest}
+    container_name: brikrs_app
+    environment:
+      DATABASE_URL: sqlite:///data/brikrs.db?mode=rwc   # mode=rwc：無ければ作る
+      PUBLIC_URL: https://wiki.example.org   # フィード・共有カード（OGP）の絶対 URL
+      SITE_NAME: BrikRS   # サイト名の初期値（管理画面で変更可）
+      COOKIE_SECURE: "true"   # HTTPS で公開するとき
+      TRUST_PROXY: "true"     # リバースプロキシの X-Real-IP / X-Forwarded-For を信用する（ログイン失敗の回数制限に使う）
+      TOTP_ISSUER: BrikRS     # 認証アプリに表示される名前
+      SEED_SAMPLES: "true"    # 新しい DB の初回起動でサンプルページを作る（不要なら false）
+    volumes:
+      - ./data:/data          # DB（data/brikrs.db）・アップロード画像（data/uploads）・サイトのアイコン（data/branding、任意）。事前に sudo chown -R 65532:65532 data
+    networks:
+      - proxy
+    mem_limit: 128m
+    restart: unless-stopped
+
+networks:
+  proxy:
+    external: true            # リバースプロキシのネットワーク名に合わせる

@@ -4,9 +4,9 @@ Notion ライクな軽量 wiki / ミニブログ。
 
 | 層 | 技術 |
 |---|---|
-| バックエンド | Rust / axum 0.8 / SeaORM 2.0（MariaDB） |
+| バックエンド | Rust / axum 0.8 / SeaORM 2.0（MariaDB / SQLite） |
 | フロントエンド | Vite / React / TypeScript / BlockNote 0.56 / Bootstrap 5.3（SCSS のみ。JS は使わない） |
-| DB | MariaDB 11.4（既存の MariaDB に DB を1つ足して使える） |
+| DB | MariaDB 11.4（既存の MariaDB に DB を1つ足して使える）か SQLite（DB を用意せず、コンテナ1つだけで動く）。`DATABASE_URL` の書き方で切り替える |
 | コンテナ | distroless（`cc-debian13:nonroot`）に実行ファイルと静的ファイルだけを置く。イメージ約64MB |
 
 > **このプロジェクトについて**
@@ -49,7 +49,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 
 編集画面の wasm：`npm run dev` は、先に `npm run wasm`（[frontend/scripts/build-wasm.mjs](frontend/scripts/build-wasm.mjs)）で `backend/crates/brikrs-core-wasm` をビルドし、`frontend/src/wasm/`（Git 管理外）に置く。初めてのときは `rustup target add wasm32-unknown-unknown` と `cargo install wasm-bindgen-cli --version 0.2.129 --locked` が要る。wasm-bindgen-cli の版は `backend/Cargo.lock` の wasm-bindgen と完全に同じでなければならず、Dockerfile の `WASM_BINDGEN_VERSION` も合わせる（食い違っていれば `npm run wasm` が止まって、入れるべき版を表示する）。`npm run build` を手元で走らせるときも、先に `npm run wasm` が要る（Docker のビルドでは wasm のステージが作る）。wasm は編集画面（Editor）を開いたときだけ読み込み、閲覧者には配らない。Rust 側を変えたら `npm run wasm` で作り直す（版番号が画面と違えばブラウザのコンソールに警告が出る）
 
-テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む。MCP サーバーは `cargo test -p brikrs-mcp`）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定と Markdown の変換がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)・[markdown.json](backend/crates/brikrs-core/testdata/markdown.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせ（API トークンの読み取り・書き込み・失効・期限切れ、`/mcp` も）を、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB が要るので、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored` で走らせる（20秒ほど）。テストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。
+テスト：`cargo test`（backend/）は DB の要らない単体テストだけを走らせる（共有クレート `brikrs-core` の分も含む。MCP サーバーは `cargo test -p brikrs-mcp`）。フロントは `npm test`（frontend/、vitest。先に wasm を作る）で、URL の判定と Markdown の変換がサーバーと同じ答えになるかを確かめる（例は [backend/crates/brikrs-core/testdata/urls.json](backend/crates/brikrs-core/testdata/urls.json)・[markdown.json](backend/crates/brikrs-core/testdata/markdown.json)。`cargo test` も同じファイルを読む）。`brikrs-core` は wasm にしてブラウザでも使う予定なので、DB・サーバー・乱数・日時に依存するものを入れない。`cargo build --target wasm32-unknown-unknown -p brikrs-core`（`rustup target add wasm32-unknown-unknown` が要る）が通ることを確かめる。閲覧権限の結合テスト（[backend/tests/access_matrix.rs](backend/tests/access_matrix.rs)）は、「ゲスト／グループ外／グループ内／作った人／管理者」×「主な API」の組み合わせ（API トークンの読み取り・書き込み・失効・期限切れ、`/mcp` も）を、ビルドしたサーバーを起動して HTTP で確かめる。MariaDB 版と SQLite 版の2つがあり、`cargo test --test access_matrix -- --ignored access_matrix_sqlite` は Docker なしで走る（1分ほど）。MariaDB 版も合わせて走らせるには、上の `compose.dev.yml` を起動してから `cargo test --test access_matrix -- --ignored`。MariaDB 版はテストごとに `brikrs_test_<pid>` という DB を作り、終わったら消す（開発用の `brikrs` の DB には触れない）。接続先は `BRIKRS_TEST_DB_URL`（既定は `mysql://root:devroot@127.0.0.1:3307`）で変えられる。SQLite 版は一時フォルダに DB のファイルを作る。API を足したり公開範囲の判定を変えたりしたら、このテストにも行を足す。リリースの前は両方を走らせる。マイグレーションを足したら、`cargo test --test schema_parity -- --ignored`（MariaDB が要る）で、MariaDB と SQLite のスキーマ（列・既定値・一意・索引・外部キー）が同じかを確かめる。
 
 ## 初期データ（サンプルページ）
 
@@ -57,6 +57,7 @@ cd ../frontend && npm install && npm run dev      # http://localhost:5173（/api
 
 - 👋 BrikRS へようこそ（子ページ：📘 使い方ガイド、🎨 書式サンプル、📐 仕様と設計、🛠️ 運用ガイド）
 - 💬 つぶやき（タイムラインの例。投稿4件、1件はピン留め）
+- 🗨️ 雑談掲示板（掲示板の例。スレッド1件、返信2件）
 - 📝 下書きのサンプル（管理者にだけ見える。サンプルのページには作った人がいないため）
 
 内容と画像は実行ファイルに埋め込んである（`backend/src/seed.rs`、`backend/seed/`）。`SEED_SAMPLES=false` で作らない。既存の DB に足すときは `brikrs seed`。
@@ -248,14 +249,22 @@ claude.ai・Gemini のカスタムコネクタから、BrikRS の `/mcp` を OAu
 - **アイコンはサイトごとに差し替えられる**：同梱しているのは汎用の BrikRS アイコン（`frontend/scripts/default-icon.py` で描いたもの）。`BRANDING_DIR`（コンテナでは `/data/branding`）に favicon.ico・icon-192.png・icon-512.png・apple-touch-icon.png・manifest.webmanifest を同じ名前で置くと、そちらを優先する（置いたものだけが置き換わる）。一式は `python frontend/scripts/make-icons.py <正方形の元画像> <出力先>` で作れる（不透明な画像なら背景を自動で透明にする）。ナビバーのロゴと、本文に画像の無いページの共有カード（OGP）も同じアイコンを使う
 - **サイトのタイトルは管理画面で**：ロゴ・タブ・フィード・共有カード（OGP）のサイト名は `site_settings` 表に保存し、起動時に読んでメモリに持つ（HTML を返すたびに DB を引かない）。index.html の `<title>` はサーバーが差し替える。管理画面で一度も保存していなければ環境変数 `SITE_NAME`（無ければ BrikRS）を使う
 
-- **検索を LIKE にした理由**：MariaDB の FULLTEXT は日本語の分かち書きができない（ngram パーサーは MySQL 専用、Mroonga は追加のプラグインが必要）。保存時に本文からプレーンテキストを抜き出して `pages.search_text` に入れ、`LIKE` で検索する。`%` `_` はエスケープ済み。個人・身内用の規模（数千ページ程度）なら十分速い
+- **検索を LIKE にした理由**：MariaDB の FULLTEXT は日本語の分かち書きができない（ngram パーサーは MySQL 専用、Mroonga は追加のプラグインが必要）。保存時に本文からプレーンテキストを抜き出して `pages.search_text` に入れ、`LIKE` で検索する。`%` `_` `\` はエスケープし、`ESCAPE '\'` を付ける（SQLite には既定のエスケープ文字が無い）。個人・身内用の規模（数千ページ程度）なら十分速い
 - **ページの削除**：InnoDB の `ON DELETE CASCADE` は入れ子15段までしか辿らないので、完全削除のときは子孫を自前で集めて深い方から消す
 - **履歴を残すのは保存後の状態**：版を復元すると、その操作も新しい版として残る（直前の編集が上書きされないよう、復元時は必ず新しい版にする）
-- **衝突検知は版番号で行う**：`pages.version` を保存のたびに1つ増やす。クライアントは元にした版を `base_version` で送り、違えば 409 と最新のページを返す。確認と加算の間に他の保存が割り込まないよう、行ロック（`SELECT ... FOR UPDATE`）を取る。クライアントは保存を1つずつ順に送る（並行して送ると自分の保存同士が衝突する）
+- **衝突検知は版番号で行う**：`pages.version` を保存のたびに1つ増やす。クライアントは元にした版を `base_version` で送り、違えば 409 と最新のページを返す。確認と加算の間に他の保存が割り込まないよう、行ロック（`SELECT ... FOR UPDATE`）を取る（SQLite には行ロックが無いので、接続を1本にして書き込みを1つずつにしている。下の「SQLite」）。クライアントは保存を1つずつ順に送る（並行して送ると自分の保存同士が衝突する）
 - **バックリンクはリンク表で持つ**：保存時に本文から `pageLink` と `/p/<id>` へのリンクを抜き出して `page_links` を作り直す。リンク先は削除済みでも行を残す（復元すればまた出る）
 - **未使用の画像の判定**：ゴミ箱を含む全ページ・全履歴・全スニペットの本文から `/uploads/<保存名>` を集め、どこにも出てこない画像を消す。履歴の上限で古い版が消えれば、その版だけが使っていた画像も消える
 - **buildx でビルドしたイメージはクラシックビルドのイメージとレイヤーを共有しない**：`docker buildx build --platform ...`（`push-host-image.sh`）はベースイメージ（distroless など）のレイヤーを再パッケージするため、同じ内容でも `docker build`（`push-image.sh`）で作った過去イメージとは digest が変わり、サーバー上で重複排除されない。動作への影響は無いが、ベースレイヤー分（数十MB程度）だけディスク使用量が余分に増える。以後 buildx 側に統一すれば、buildx どうしでは重複排除される
 
+- **MariaDB と SQLite の両方に対応**（0.32.0）：1つの実行ファイル・イメージで、`DATABASE_URL` が `sqlite:` で始まれば SQLite を使う
+  - **マイグレーション**：MariaDB は今までの積み重ね（`Migrator`）、SQLite は 0.31 時点のスキーマを一度に作るベースライン（`SqliteMigrator`、`m20261211_000001_sqlite_baseline`）から始める。MariaDB の古いマイグレーションには、SQLite で動かない書き方（1つの `alter_table` に複数の操作、既存の表への外部キーの追加）があるため。**これから足すマイグレーションは両方の Migrator に入れ、両方で動く書き方にする**：`alter_table` 1回につき操作は1つ、外部キーは `create_table` の中で作る、生の SQL は避ける。足したら `tests/schema_parity.rs` で両方のスキーマを比べる
+  - **接続は1本**：SQLite の普通のトランザクションは、読んでから書くときに他の書き込みとぶつかると、待たずに失敗する（busy_timeout も効かない）。`SELECT ... FOR UPDATE` も無い。接続を1本にして、書き込みを1つずつにする。トランザクションの中で `txn` でなく `state.db` を使うと、接続が空かずに止まるので注意（結合テストを SQLite で流すと見つかる）。設定は WAL・synchronous=NORMAL・busy_timeout 5秒・外部キー有効
+  - **大文字・小文字**：MariaDB の照合順序（`_ci`）では `Admin` と `admin` は同じ値。SQLite ではユーザー名・グループ名の列を `COLLATE NOCASE` にして合わせている（ASCII の範囲）
+  - **検索の当たり方は少し違う**：MariaDB の `utf8mb4_unicode_ci` は「は」と「ば」・全角と半角を同じ文字として当てるが、SQLite の LIKE が同じに扱うのは ASCII の大文字・小文字だけ
+  - **日時**：SQLite は日時を文字列で持ち、文字列として比べる。生の SQL で日時を渡すときは、列と同じ `DateTime<Utc>` で渡す（`NaiveDateTime` だと書式が違って比べられない）。日付で区切る式は DB ごとに書き分ける（`api/monitor.rs` の `local_date`）
+  - **文字数の上限**：SQLite は `varchar(64)` などの長さを見ない。入力の長さはサーバーで確かめる（MariaDB でも、長すぎる値は保存のときのエラーになるだけ）
+  - **バックアップ**：動いている最中の DB ファイル（WAL）をそのままコピーすると、書きかけの状態を取りうる。`brikrs backup <出力先>`（`VACUUM INTO`）で1つのファイルに書き出す
 - **タイムラインは「子ページ = 投稿」**：投稿用の別のデータは作らない。検索・履歴・ゴミ箱・リンク・画像がそのまま使える。表示形式は `pages.layout`（page / timeline）
 - **公開範囲の判定**（`backend/src/access.rs`）：見ている人（`Viewer`：ゲスト／ユーザー・管理者か・所属グループ）ごとに、自分か祖先のどれかが見られなければ非公開。下書き（`is_draft`）と公開範囲（`pages.visibility`、`page_groups`）は別の列で持つ。読み取りの API・フィード・OGP はすべて同じ関数（`hidden_for`）で絞り込む
   - 書き込みの API（更新・設定・移動・ゴミ箱・履歴・子ページの作成）も、見えないページは 404。ログインしていても、見えないページは編集できない
@@ -310,6 +319,20 @@ deploy/push-image.sh myserver          # brikrs:0.2.0 と brikrs:latest を作�
 5. `docker compose up -d` → `docker compose exec -it brikrs_app /app/brikrs create-user admin --admin --name 管理者`
 6. アップロード画像の置き場所（`./data`）は DB とは別にバックアップする
 
+## SQLite で動かす（コンテナ1つだけ）
+
+MariaDB を用意せず、BrikRS のコンテナ1つだけで動かす形。DB のファイルをアップロード画像と同じ `./data` に置く（ひな形：[deploy/compose.sqlite.example.yml](deploy/compose.sqlite.example.yml)）。
+
+1. サーバーに `compose.sqlite.example.yml` を `compose.yml` として置く。`DATABASE_URL=sqlite:///data/brikrs.db?mode=rwc`（`mode=rwc` で、無ければ作る）
+2. `mkdir data && sudo chown -R 65532:65532 data`（コンテナの実行ユーザーが DB のファイルを作れるように）
+3. `docker compose up -d` → `docker compose exec -it brikrs_app /app/brikrs create-user admin --admin --name 管理者`
+
+- **バックアップ**：`docker compose exec brikrs_app /app/brikrs backup /data/backup-20261211.db`（動いている最中でよい。出力先がすでにあれば断る）。書き出したファイルと `./data/uploads`・`./data/branding` を取っておく。`./data/brikrs.db` をそのままコピーするのは、止めているときだけにする
+- **戻す**：`docker compose down` → `./data/brikrs.db` をバックアップのファイルで置き換え、`./data/brikrs.db-wal`・`./data/brikrs.db-shm` があれば消す → `docker compose up -d`
+- 同時に書き込む人が多いと待ちが出る（書き込みは1つずつ）。個人・身内用の規模を想定している
+- 検索の当たり方が MariaDB と少し違う（設計メモの「MariaDB と SQLite の両方に対応」）
+- MariaDB で動いているサイトを SQLite へ移す道具は、まだ無い
+
 ## 複数の BrikRS を動かす
 
 テーマごとの wiki、掲示板専用のサイトなど、BrikRS をホスト名を分けていくつも動かせる。同じイメージのまま、インスタンスごとに **データベース・`PUBLIC_URL`・`./data`** を分ける（ひな形：[deploy/compose.multi.example.yml](deploy/compose.multi.example.yml)）。
@@ -361,7 +384,7 @@ Dockerfile, compose.yml      本番と同じ形でのローカル実行
 compose.dev.yml              開発用 MariaDB
 deploy/                      サーバー用 compose のひな形、イメージ転送スクリプト
 backend/src/
-  main.rs                    CLI（serve / migrate / maintenance / seed / create-user / reset-totp / page / healthcheck）、ルーター
+  main.rs                    CLI（serve / migrate / maintenance / seed / create-user / reset-totp / page / backup / healthcheck）、ルーター
   cli.rs                     brikrs page（投稿・読み出し）
   pagemd.rs                  ページと Markdown の受け渡し（CLI と /api/v1/ で共用）
   apitoken.rs                API トークンでの認証（/api/v1/ だけ）
@@ -382,7 +405,7 @@ backend/crates/brikrs-core/  DB にもサーバーにも依存しない処理（
   youtube.rs, gmaps.rs, tweet.rs  埋め込みの URL の解析と値の検査
 backend/crates/brikrs-core-wasm/  brikrs-core を編集画面から呼ぶための wasm の薄いラッパー（wasm-bindgen）
 backend/crates/brikrs-mcp/   MCP の道具の定義（lib。サーバーの /mcp と共用）と、手元の PC で動かす stdio のサーバー（bin）。API トークンで /api/v1/ を呼ぶ（rmcp）
-backend/tests/               閲覧権限・API トークンの結合テスト（MariaDB が要る）
+backend/tests/               閲覧権限・API トークンの結合テスト（MariaDB 版と SQLite 版）、MariaDB と SQLite のスキーマの比較
 frontend/src/
   api.ts, router.ts, App.tsx
   coreWasm.ts                wasm（brikrs-core）の読み込み（useCore）。wasm/ は npm run wasm で作る（Git 管理外）

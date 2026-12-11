@@ -22,7 +22,13 @@ mod m20261208_000002_timeline_reads;
 mod m20261209_000001_owner_edit_only;
 mod m20261210_000001_oauth_trusted;
 mod m20261210_000002_parent_users;
+mod m20261211_000001_sqlite_baseline;
 
+/// MariaDB のマイグレーション。
+///
+/// SQLite は [`SqliteMigrator`]（ベースライン1本から始める）。**新しいマイグレーションは両方に足す**。
+/// 書き方は両方で動くものに限る：alter_table 1回につき操作は1つ、既存の表に外部キーを足さない
+/// （外部キーが要る列は、新しい表を作るときに create_table の中で作る）、生の SQL は避ける
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -52,5 +58,24 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000001_oauth_trusted::Migration),
             Box::new(m20261210_000002_parent_users::Migration),
         ]
+    }
+}
+
+/// SQLite のマイグレーション。MariaDB の 22本を当てたあとのスキーマをベースラインで一度に作り、
+/// そのあとに足したものは [`Migrator`] と同じものを並べる
+pub struct SqliteMigrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for SqliteMigrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(m20261211_000001_sqlite_baseline::Migration)]
+    }
+}
+
+/// 接続先の DB に合わせてマイグレーションを当てる
+pub async fn up(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
+    match db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => SqliteMigrator::up(db, None).await,
+        _ => Migrator::up(db, None).await,
     }
 }

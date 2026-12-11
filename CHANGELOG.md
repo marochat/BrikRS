@@ -3,6 +3,34 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.32.0 - 2026-12-11
+
+### 追加
+- SQLite に対応（ROADMAP 段階8-1）：MariaDB を用意せず、BrikRS のコンテナ1つだけで動かせる。`DATABASE_URL` が `sqlite:` で始まれば SQLite を使う（例：`sqlite:///data/brikrs.db?mode=rwc`）。同じイメージのまま、MariaDB もこれまでどおり使える
+  - ひな形 `deploy/compose.sqlite.example.yml`、README「SQLite で動かす」
+  - `brikrs backup <出力先>`：SQLite の DB を1つのファイルに書き出す（`VACUUM INTO`。動いている最中でもよい）
+  - SQLite のマイグレーションは、0.31 時点のスキーマを一度に作るベースラインから始める。これから足すマイグレーションは両方に入れる
+  - SQLite では接続を1本にして、書き込みを1つずつにする（WAL・busy_timeout 5秒・外部キー有効）
+  - ユーザー名・グループ名は、MariaDB と同じく大文字・小文字を区別しない（SQLite では `COLLATE NOCASE`）
+  - 検索の当たり方は少し違う（MariaDB は「は」と「ば」・全角と半角も同じ文字として当てる。SQLite は ASCII の大文字・小文字だけ）
+  - MariaDB から SQLite へ移す道具はまだ無い（ROADMAP 8-2）
+- サンプルページを 0.26〜0.32 の機能に合わせて更新した
+  - 新しいサンプル「🗨️ 雑談掲示板」（掲示板の例。スレッド1件、返信2件）
+  - ようこそ・使い方ガイド・仕様と設計・運用ガイド：掲示板（スレッド・番号付きの返信・引用して返信・未読・投稿は書いた人だけが編集）、サイトの形、タイムラインの新着・NEW、`/threads`、親の管理者でログイン（`OAUTH_ENABLED`・`PARENT_URL` ほか）、SQLite（`DATABASE_URL`・`brikrs backup`・バックアップと戻し方）
+  - 入っているサンプルは `brikrs seed --update --user <username>` で上書きでき、掲示板のサンプルも作られる
+
+### 変更
+- 検索の LIKE に `ESCAPE '\'` を付けた（MariaDB では今までと同じ動き。SQLite には既定のエスケープ文字が無い）
+- アクセス解析・ログイン監視の期間の始まりを、列と同じ型の日時で比べる（MariaDB では今までと同じ動き）
+- sqlx 0.9.1、libsqlite3-sys 0.40.0（SQLite 3.54。RUSTSEC-2026-0459 の修正版）。SQLite は実行ファイルに静的に入る
+
+### テスト
+- 結合テスト（`tests/access_matrix.rs`）を SQLite でも走らせる（`access_matrix_sqlite`。Docker なしで走る）。MariaDB と SQLite で動きが変わりうるところの確認を足した（検索の `%` `_` `\`、ユーザー名・グループ名の大文字・小文字、長すぎる値、アクセス解析・ログイン監視の期間と日付）。4151 → 4169 件
+- `tests/schema_parity.rs`：MariaDB と SQLite のスキーマ（列・既定値・主キー・一意・索引・外部キー）が同じかを比べる（MariaDB が要る）
+
+### その他
+- MariaDB の DB のマイグレーションは無い（SQLite はベースラインの1本）
+
 ## 0.31.3 - 2026-12-10
 
 ### 修正
