@@ -9,7 +9,7 @@ pub struct Model {
     pub username: String,
     pub ip: Option<String>,
     pub user_agent: Option<String>,
-    /// password / totp / blocked
+    /// password / totp / blocked / pending（承認待ちのアカウント）
     pub kind: String,
     pub success: bool,
     pub created_at: DateTimeUtc,

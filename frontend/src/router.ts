@@ -6,6 +6,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'page'; id: number }
   | { name: 'login' }
+  | { name: 'signup' }
   | { name: 'users' }
   | { name: 'account' }
   | { name: 'trash' }
@@ -19,6 +20,7 @@ export function parseRoute(path: string): Route {
   const m = path.match(/^\/p\/(\d+)\/?$/)
   if (m) return { name: 'page', id: Number(m[1]) }
   if (path === '/login') return { name: 'login' }
+  if (path === '/signup') return { name: 'signup' }
   if (path === '/admin/users') return { name: 'users' }
   if (path === '/account') return { name: 'account' }
   if (path === '/trash') return { name: 'trash' }

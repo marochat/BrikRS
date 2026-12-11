@@ -1,11 +1,11 @@
-//! メール送信と、承認待ちのゲストコメントの通知。
+//! メール送信と、承認待ちのゲストコメント・サインアップの申し込みの通知。
 //!
 //! - 送信は SMTP over SSL（暗黙の TLS、既定ポート 465）。portalspa の mail.rs と同じ作りで、環境変数の名前もそろえている
 //!   （SMTP_SERVER・SMTP_PORT・SMTP_USER・SMTP_PASSWD・MAIL_FROM）
-//! - 通知の宛先は COMMENT_NOTIFY_TO（カンマ区切りで複数可）。サイト設定は誰でも読めるので、宛先は環境変数に置く
+//! - 通知の宛先は COMMENT_NOTIFY_TO（カンマ区切りで複数可。サインアップの通知も同じ宛先）。サイト設定は誰でも読めるので、宛先は環境変数に置く
 //! - 1件ごとには送らず、最初のコメントから少し待って、その間に届いた分も1通にまとめる。送ったあとしばらくは送らない
-//!   （スパムが大量に来てもメールが溢れないように）
-//! - 送れなくてもコメントの受け付けには影響させない（ログに警告を出すだけ）
+//!   （スパムが大量に来てもメールが溢れないように）。コメントとサインアップは別々に数える
+//! - 送れなくてもコメント・申し込みの受け付けには影響させない（ログに警告を出すだけ）
 //! - メールには IP アドレスを入れない（保存期間を過ぎても消せないため）
 
 use std::{
@@ -24,7 +24,7 @@ use sea_orm::{
 
 use crate::{
     AppState,
-    entity::{comment, page},
+    entity::{comment, page, user},
 };
 
 /// 最初のコメントから、まとめて送るまで待つ時間
@@ -97,9 +97,9 @@ pub async fn send(cfg: &MailConfig, to: &[String], subject: &str, body: &str) ->
 pub fn log_config() {
     let to = notify_to();
     match (MailConfig::from_env(), to.is_empty()) {
-        (Some(_), false) => tracing::info!("承認待ちコメントのメール通知：有効（宛先 {} 件）", to.len()),
+        (Some(_), false) => tracing::info!("承認待ち（コメント・サインアップ）のメール通知：有効（宛先 {} 件）", to.len()),
         (None, false) => tracing::warn!("COMMENT_NOTIFY_TO があるのに SMTP_SERVER・SMTP_USER が未設定のため、メール通知は無効"),
-        _ => tracing::info!("承認待ちコメントのメール通知：無効（COMMENT_NOTIFY_TO が未設定）"),
+        _ => tracing::info!("承認待ち（コメント・サインアップ）のメール通知：無効（COMMENT_NOTIFY_TO が未設定）"),
     }
 }
 
@@ -112,9 +112,29 @@ struct NotifyState {
     last_sent: Option<Instant>,
 }
 
-fn state() -> &'static Mutex<NotifyState> {
-    static S: OnceLock<Mutex<NotifyState>> = OnceLock::new();
-    S.get_or_init(Mutex::default)
+/// 何の承認待ちの通知か（まとめる・間を空けるのは種類ごと）
+#[derive(Clone, Copy)]
+enum Kind {
+    Comment,
+    Signup,
+}
+
+impl Kind {
+    fn state(self) -> &'static Mutex<NotifyState> {
+        static C: OnceLock<Mutex<NotifyState>> = OnceLock::new();
+        static S: OnceLock<Mutex<NotifyState>> = OnceLock::new();
+        match self {
+            Kind::Comment => C.get_or_init(Mutex::default),
+            Kind::Signup => S.get_or_init(Mutex::default),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Comment => "承認待ちコメント",
+            Kind::Signup => "サインアップの申し込み",
+        }
+    }
 }
 
 /// 次に送るまで待つ時間：まとめる時間と、前に送ってからの間隔の長い方
@@ -125,13 +145,22 @@ fn delay_until_send(last_sent_ago: Option<Duration>) -> Duration {
 
 /// ゲストのコメントを受け付けたときに呼ぶ。送る予定がまだ無ければ入れる（あればその1通にまとまる）
 pub fn comment_received(st: &AppState) {
+    schedule(st, Kind::Comment);
+}
+
+/// サインアップの申し込みを受け付けたときに呼ぶ
+pub fn signup_received(st: &AppState) {
+    schedule(st, Kind::Signup);
+}
+
+fn schedule(st: &AppState, kind: Kind) {
     let to = notify_to();
     let Some(cfg) = MailConfig::from_env() else { return };
     if to.is_empty() {
         return;
     }
     let delay = {
-        let mut s = state().lock().unwrap();
+        let mut s = kind.state().lock().unwrap();
         if s.scheduled {
             return;
         }
@@ -142,18 +171,23 @@ pub fn comment_received(st: &AppState) {
     tokio::spawn(async move {
         tokio::time::sleep(delay).await;
         // 送る内容を作る前に予定を外す（作っている間に届いたコメントは次の1通に回る）
-        state().lock().unwrap().scheduled = false;
-        match digest(&st).await {
+        kind.state().lock().unwrap().scheduled = false;
+        let made = match kind {
+            Kind::Comment => digest(&st).await,
+            Kind::Signup => signup_digest(&st).await,
+        };
+        let label = kind.label();
+        match made {
             Ok(Some((subject, body))) => match send(&cfg, &to, &subject, &body).await {
                 Ok(()) => {
-                    state().lock().unwrap().last_sent = Some(Instant::now());
-                    tracing::info!("承認待ちコメントの通知を送りました");
+                    kind.state().lock().unwrap().last_sent = Some(Instant::now());
+                    tracing::info!("{label}の通知を送りました");
                 }
-                Err(e) => tracing::warn!("承認待ちコメントの通知を送れません: {e:#}"),
+                Err(e) => tracing::warn!("{label}の通知を送れません: {e:#}"),
             },
             // 待っている間に承認・削除されていれば送らない
             Ok(None) => {}
-            Err(e) => tracing::warn!("承認待ちコメントの通知を作れません: {e:?}"),
+            Err(e) => tracing::warn!("{label}の通知を作れません: {e:?}"),
         }
     });
 }
@@ -213,12 +247,63 @@ async fn digest(st: &AppState) -> Result<Option<(String, String)>, sea_orm::DbEr
         })
         .collect();
     let site = crate::api::site::site_title(st);
-    let admin_url = std::env::var("PUBLIC_URL")
+    Ok(Some(compose(&site, total, &items, admin_url("comments").as_deref())))
+}
+
+/// 管理画面のタブへの URL（PUBLIC_URL が無ければ None）
+fn admin_url(tab: &str) -> Option<String> {
+    std::env::var("PUBLIC_URL")
         .ok()
         .map(|u| u.trim().trim_end_matches('/').to_string())
         .filter(|u| !u.is_empty())
-        .map(|u| format!("{u}/admin/users#comments"));
-    Ok(Some(compose(&site, total, &items, admin_url.as_deref())))
+        .map(|u| format!("{u}/admin/users#{tab}"))
+}
+
+/// 承認待ちの申し込み1件（メール用）
+struct SignupItem {
+    username: String,
+    display_name: String,
+    note: Option<String>,
+}
+
+/// サインアップの通知の件名と本文。承認待ちが無ければ None
+async fn signup_digest(st: &AppState) -> Result<Option<(String, String)>, sea_orm::DbErr> {
+    let pending = || user::Entity::find().filter(user::Column::IsPending.eq(true));
+    let total = pending().count(&st.db).await?;
+    if total == 0 {
+        return Ok(None);
+    }
+    let items: Vec<SignupItem> = pending()
+        .order_by_desc(user::Column::Id)
+        .limit(LIST_MAX)
+        .all(&st.db)
+        .await?
+        .into_iter()
+        .map(|u| SignupItem { username: u.username, display_name: u.display_name, note: u.signup_note })
+        .collect();
+    let site = crate::api::site::site_title(st);
+    Ok(Some(compose_signup(&site, total, &items, admin_url("users").as_deref())))
+}
+
+fn compose_signup(site: &str, total: u64, items: &[SignupItem], admin_url: Option<&str>) -> (String, String) {
+    let subject = format!("[{site}] 承認待ちのアカウントが {total} 件あります");
+    let mut body = format!("{site} に、承認待ちのアカウントの申し込みが {total} 件あります。\n\n");
+    if total as usize > items.len() {
+        body += &format!("新しいもの {} 件：\n\n", items.len());
+    }
+    for it in items {
+        body += &format!("■ {}（ユーザー名 {}）\n", it.display_name, it.username);
+        match it.note.as_deref() {
+            Some(n) => body += &format!("{}\n\n", excerpt(n)),
+            None => body += "（ひとことなし）\n\n",
+        }
+    }
+    match admin_url {
+        Some(u) => body += &format!("承認・却下はこちら：\n{u}\n"),
+        None => body += "承認・却下は、管理 › ユーザー から行ってください。\n",
+    }
+    body += "\n-- \nこのメールは BrikRS から自動で送っています。\n";
+    (subject, body)
 }
 
 fn excerpt(s: &str) -> String {
@@ -278,5 +363,19 @@ mod tests {
         assert!(body.contains("「無題」へのコメント） リンク 2 件"));
         assert!(body.contains(&format!("{}…", "x".repeat(EXCERPT_CHARS))));
         assert!(body.contains("https://example.org/admin/users#comments"));
+    }
+
+    #[test]
+    fn composes_signup_digest() {
+        let items = vec![
+            SignupItem { username: "maro".into(), display_name: "まろ".into(), note: Some("掲示板に\n書きたいです".into()) },
+            SignupItem { username: "x".into(), display_name: "X".into(), note: None },
+        ];
+        let (subject, body) = compose_signup("BBS", 2, &items, None);
+        assert_eq!(subject, "[BBS] 承認待ちのアカウントが 2 件あります");
+        assert!(!body.contains("新しいもの"));
+        assert!(body.contains("■ まろ（ユーザー名 maro）\n掲示板に 書きたいです\n"));
+        assert!(body.contains("■ X（ユーザー名 x）\n（ひとことなし）"));
+        assert!(body.contains("管理 › ユーザー"));
     }
 }

@@ -11,6 +11,7 @@ import NavBar from './components/NavBar'
 import Sidebar from './components/Sidebar'
 import PageView from './components/PageView'
 import LoginPage from './components/LoginPage'
+import SignupPage from './components/SignupPage'
 import AdminPage from './components/AdminPage'
 import AccountPage from './components/AccountPage'
 import SearchDialog from './components/SearchDialog'
@@ -36,6 +37,7 @@ export default function App() {
   const [search, setSearch] = useState<string | null>(null)
   const [toc, setToc] = useState<TocItem[]>([])
   const [pendingComments, setPendingComments] = useState(0)
+  const [pendingSignups, setPendingSignups] = useState(0)
 
   const reloadPages = useCallback(async () => setPages(await api.listPages()), [])
   const reloadSnippets = useCallback(async () => setSnippets(await api.listSnippets()), [])
@@ -72,10 +74,17 @@ export default function App() {
   // 承認待ちのゲストコメントの数（ナビバーのバッジ）。管理者だけ、画面遷移のたびに数え直す
   const isAdmin = !!me?.is_admin
   const refreshPendingComments = useCallback(() => {
-    if (!isAdmin) return setPendingComments(0)
+    if (!isAdmin) {
+      setPendingComments(0)
+      setPendingSignups(0)
+      return
+    }
     api
       .pendingCommentCount()
-      .then((r) => setPendingComments(r.pending))
+      .then((r) => {
+        setPendingComments(r.pending)
+        setPendingSignups(r.signups ?? 0)
+      })
       .catch(() => {})
   }, [isAdmin])
   useEffect(() => {
@@ -176,11 +185,12 @@ export default function App() {
       toc,
       setToc,
       pendingComments,
+      pendingSignups,
       refreshPendingComments,
       unread,
       markTimelineSeen,
     }),
-    [me, editing, site, pages, reloadPages, snippets, reloadSnippets, patchPage, toc, pendingComments, refreshPendingComments, unread, markTimelineSeen],
+    [me, editing, site, pages, reloadPages, snippets, reloadSnippets, patchPage, toc, pendingComments, pendingSignups, refreshPendingComments, unread, markTimelineSeen],
   )
 
   // トップはルートの先頭ページへ（掲示板専用のサイトは、すべてのスレッドへ）
@@ -205,6 +215,9 @@ export default function App() {
       break
     case 'login':
       main = <LoginPage />
+      break
+    case 'signup':
+      main = <SignupPage />
       break
     case 'users':
       main = me?.is_admin ? <AdminPage /> : <Message text="権限がありません" />

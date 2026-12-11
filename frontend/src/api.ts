@@ -15,6 +15,10 @@ export type User = {
   from_parent: boolean
   /** アイコンの URL（/avatars/<id>?v=…）。無ければ null */
   avatar: string | null
+  /** サインアップの申し込みで、管理者の承認待ち（管理画面のユーザー一覧にだけ出る） */
+  is_pending: boolean
+  /** 申し込みのときの、管理者あてのひとこと（承認待ちのときだけ） */
+  signup_note?: string
 }
 
 export type PageSummary = {
@@ -104,6 +108,10 @@ export type SiteSettings = {
   timeline_activity_days: string
   /** サイトの形：wiki（既定）/ board（掲示板専用。サイドバーは掲示板の一覧、ナビバーは新着スレッド、ゲストのトップはすべてのスレッド） */
   site_mode: SiteMode
+  /** サインアップ（承認制）。on ならログイン画面に「アカウントを申し込む」 */
+  signup: Switch
+  /** サインアップに画像の CAPTCHA を付ける */
+  signup_captcha: Switch
   /** 「親の管理者でログイン」が使えるときの親のホスト名と URL（環境変数から。設定画面では変えない） */
   parent_login?: ParentLogin | null
 }
@@ -123,6 +131,8 @@ export const DEFAULT_SITE: SiteSettings = {
   sitemap_posts: 'on',
   timeline_activity_days: '7',
   site_mode: 'wiki',
+  signup: 'off',
+  signup_captcha: 'on',
 }
 
 /** リアクションの種類（サーバーの interactions::KINDS と同じ並び） */
@@ -661,6 +671,18 @@ export const api = {
   /** 投稿の公開中のコメント（受け付けていなければ enabled: false） */
   comments: (id: number) => request<{ enabled: boolean; comments: GuestComment[] }>('GET', `/pages/${id}/comments`),
   commentForm: (pageId: number) => request<CommentForm>('GET', `/comment-token?page_id=${pageId}`),
+  /** サインアップのフォーム用トークンと CAPTCHA の画像 */
+  signupForm: () => request<CommentForm>('GET', '/signup-token'),
+  /** アカウントを申し込む（承認待ちになる）。website はハニーポット */
+  signup: (s: {
+    username: string
+    display_name: string
+    password: string
+    note: string
+    token: string
+    captcha: string
+    website: string
+  }) => request<{ status: 'pending' }>('POST', '/signup', s),
   /** ゲストのコメントを送る（必ず承認待ちになる）。website はハニーポット */
   postComment: (pageId: number, c: { name: string; body: string; token: string; captcha: string; website: string }) =>
     request<PostedComment>('POST', `/pages/${pageId}/comments`, c),
@@ -676,7 +698,8 @@ export const api = {
       'GET',
       `/admin/comments?status=${status}${before ? `&before=${before}` : ''}`,
     ),
-  pendingCommentCount: () => request<{ pending: number }>('GET', '/admin/comments/count'),
+  /** 承認待ちのゲストコメント（pending）とサインアップの申し込み（signups）の数 */
+  pendingCommentCount: () => request<{ pending: number; signups: number }>('GET', '/admin/comments/count'),
   approveComment: (id: number) => request('POST', `/comments/${id}/approve`),
   deleteComment: (id: number) => request('DELETE', `/comments/${id}`),
   bulkComments: (ids: number[], action: 'approve' | 'delete') =>
@@ -742,7 +765,15 @@ export const api = {
     request<User>('POST', '/users', u),
   updateUser: (
     id: number,
-    patch: { display_name?: string; is_admin?: boolean; password?: string; reset_totp?: boolean; disable_password?: boolean },
+    patch: {
+      display_name?: string
+      is_admin?: boolean
+      password?: string
+      reset_totp?: boolean
+      disable_password?: boolean
+      /** サインアップの申し込みを承認する */
+      approve?: boolean
+    },
   ) =>
     request<User>('PUT', `/users/${id}`, patch),
   deleteUser: (id: number) => request('DELETE', `/users/${id}`),

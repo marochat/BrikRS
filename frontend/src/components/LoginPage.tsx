@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../AppContext'
-import { safeNext } from '../router'
+import { navigate, safeNext } from '../router'
 
 /**
  * ログインしたら読み込み直す（ログアウトと同じ）。ページの一覧などはゲストとして読んだものなので、
@@ -147,6 +147,14 @@ export default function LoginPage() {
               {site.parent_login.host} の管理者でログイン
             </button>
           </>
+        )}
+        {site.signup === 'on' && (
+          <p className="text-center small m-0">
+            アカウントが無い方は{' '}
+            <a href="/signup" onClick={(e) => (e.preventDefault(), navigate('/signup'))}>
+              アカウントを申し込む
+            </a>
+          </p>
         )}
       </div>
     </form>

@@ -14,7 +14,7 @@ use sea_orm::{
 
 use crate::{
     api::trash,
-    entity::{access_log, block_snippet, comment, login_attempt, page, page_revision, reaction, session, upload},
+    entity::{access_log, block_snippet, comment, login_attempt, page, page_revision, reaction, session, upload, user},
     error::{AppError, AppResult},
     refs,
 };
@@ -66,6 +66,7 @@ pub struct Report {
     pub old_logs: u64,
     pub guest_ips_cleared: u64,
     pub stale_pending_comments: u64,
+    pub stale_signups: u64,
 }
 
 impl std::fmt::Display for Report {
@@ -73,14 +74,15 @@ impl std::fmt::Display for Report {
         write!(
             f,
             "ゴミ箱から削除 {} ページ, 古い履歴 {} 件, 未使用の画像 {} 件, 期限切れセッション {} 件, 古いアクセス・ログイン記録 {} 件, \
-             ゲストの IP の消去 {} 件, 古い承認待ちコメント {} 件",
+             ゲストの IP の消去 {} 件, 古い承認待ちコメント {} 件, 古い承認待ちのアカウント {} 件",
             self.purged_pages,
             self.pruned_revisions,
             self.removed_uploads,
             self.expired_sessions,
             self.old_logs,
             self.guest_ips_cleared,
-            self.stale_pending_comments
+            self.stale_pending_comments,
+            self.stale_signups
         )
     }
 }
@@ -113,7 +115,21 @@ pub async fn run(db: &DatabaseConnection, upload_dir: &Path, cfg: Config) -> App
         old_logs: delete_old_logs(db, cfg.log_retention_days).await?,
         stale_pending_comments: delete_stale_pending(db, cfg.guest_ip_retention_days).await?,
         guest_ips_cleared: clear_guest_ips(db, cfg.guest_ip_retention_days).await?,
+        stale_signups: delete_stale_signups(db, cfg.guest_ip_retention_days).await?,
     })
+}
+
+/// 承認されないまま保存期間（ゲストの IP と同じ GUEST_IP_RETENTION_DAYS）を過ぎたサインアップの申し込みを消す
+async fn delete_stale_signups(db: &DatabaseConnection, days: i64) -> AppResult<u64> {
+    if days == 0 {
+        return Ok(0);
+    }
+    Ok(user::Entity::delete_many()
+        .filter(user::Column::IsPending.eq(true))
+        .filter(user::Column::CreatedAt.lt(Utc::now() - Duration::days(days)))
+        .exec(db)
+        .await?
+        .rows_affected)
 }
 
 /// 承認されないまま保存期間を過ぎたゲストコメントを消す

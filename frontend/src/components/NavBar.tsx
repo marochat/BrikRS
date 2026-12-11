@@ -8,7 +8,10 @@ import Avatar from './Avatar'
 
 /** 上部の共通ナビゲーション。狭い画面では右のボタンで開閉し、左のボタンでページ一覧を開く */
 export default function NavBar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
-  const { me, setMe, site, openSearch, pendingComments } = useApp()
+  const { me, setMe, site, openSearch, pendingComments, pendingSignups } = useApp()
+  // 承認待ちのあるタブへ（コメントを先に。どちらも無ければユーザー）
+  const adminPath = pendingComments ? '/admin/users#comments' : '/admin/users'
+  const pendingTotal = pendingComments + pendingSignups
   const route = useRoute()
   const [open, setOpen] = useState(false)
 
@@ -106,14 +109,14 @@ export default function NavBar({ onOpenSidebar }: { onOpenSidebar: () => void })
                   <li className="nav-item">
                     <a
                       className={`nav-link brand-font${active('users')}`}
-                      href={pendingComments ? '/admin/users#comments' : '/admin/users'}
-                      onClick={go(pendingComments ? '/admin/users#comments' : '/admin/users')}
+                      href={adminPath}
+                      onClick={go(adminPath)}
                     >
                       管理
-                      {pendingComments > 0 && (
-                        <span className="badge rounded-pill text-bg-danger ms-1" title="承認待ちのコメント">
-                          {pendingComments}
-                          <span className="visually-hidden">件の承認待ちコメント</span>
+                      {pendingTotal > 0 && (
+                        <span className="badge rounded-pill text-bg-danger ms-1" title="承認待ちのコメント・アカウント">
+                          {pendingTotal}
+                          <span className="visually-hidden">件の承認待ち（コメント・アカウント）</span>
                         </span>
                       )}
                     </a>

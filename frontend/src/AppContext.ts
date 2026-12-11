@@ -24,6 +24,8 @@ export type AppState = {
   setToc: (t: TocItem[]) => void
   /** 承認待ちのゲストコメントの数（管理者だけ。それ以外は 0） */
   pendingComments: number
+  /** 承認待ちのサインアップの申し込みの数（管理者だけ。それ以外は 0）。refreshPendingComments で一緒に数え直す */
+  pendingSignups: number
   refreshPendingComments: () => void
   /** タイムラインごとの新着の数（前に開いたあとの投稿・返信。自分の投稿は除く）。サイドバーと最近の更新のバッジ */
   unread: Record<number, number>

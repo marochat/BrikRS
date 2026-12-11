@@ -1021,6 +1021,12 @@ async fn check_display_name(w: &World, rep: &mut Report) {
     rep.eq("129文字の表示名".into(), st, 400);
     let (st, _) = w.c(Role::Guest).req(Method::PUT, "/api/me/display-name", Some(set("x"))).await;
     rep.eq("Guest が表示名を変える".into(), st, 401);
+    // ほかの人のユーザー名・表示名と見分けのつかない名前（大文字・小文字、見えない文字）は断る
+    let (st, _) = owner.req(Method::PUT, "/api/me/display-name", Some(json!({ "display_name": "B\u{200B}OB" }))).await;
+    rep.eq("ほかの人と同じ表示名に変える".into(), st, 400);
+    // 見えない文字は除いて保存する
+    let (st, r) = owner.req(Method::PUT, "/api/me/display-name", Some(json!({ "display_name": "新しい\u{202E}名前" }))).await;
+    rep.eq("向きを変える文字は除く".into(), (st, r["display_name"].as_str()), (200, Some("新しい名前")));
     // 他の人の表示名は、管理者だけが変えられる
     let path = format!("/api/users/{id}");
     let (st, _) = w.c(Role::Insider).req(Method::PUT, &path, Some(set("乗っ取り"))).await;
@@ -2223,6 +2229,7 @@ async fn run(db_url: String, tag: &str) {
     check_board_owner_only(&w, &mut rep).await;
     check_site_mode(&w, &mut rep).await;
     check_board_replies(&w, &mut rep).await;
+    check_signup(&w, &mut rep).await;
     check_db_differences(&env, &w, &mut rep).await;
 
     drop(srv);
@@ -2235,6 +2242,135 @@ async fn run(db_url: String, tag: &str) {
         rep.checks,
         rep.failures.join("\n")
     );
+}
+
+// ---------- サインアップ（承認制、ROADMAP 段階7-3） ----------
+
+async fn set_site(admin: &Client, patch: Value) {
+    let (_, mut site) = admin.get("/api/site").await;
+    for (k, v) in patch.as_object().unwrap() {
+        site[k] = v.clone();
+    }
+    admin.ok(Method::PUT, "/api/site", site).await;
+}
+
+/// サインアップのフォーム用トークン（発行から3秒たたないと送れないので待つ）
+async fn signup_token(guest: &Client) -> String {
+    let (st, v) = guest.get("/api/signup-token").await;
+    assert_eq!(st, 200, "signup-token: {v}");
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    v["token"].as_str().unwrap().to_string()
+}
+
+async fn check_signup(w: &World, rep: &mut Report) {
+    let (guest, admin) = (w.c(Role::Guest), w.c(Role::Admin));
+    let form = |username: &str, display_name: &str, token: &str| {
+        json!({ "username": username, "display_name": display_name, "password": PASSWORD, "note": "よろしく\nお願いします", "token": token })
+    };
+
+    // 既定は受け付けない
+    let (st, _) = guest.get("/api/signup-token").await;
+    rep.eq("サインアップが off：フォームのトークン".into(), st, 400);
+    let (st, _) = guest.req(Method::POST, "/api/signup", Some(form("su-dave", "SuDave", "x"))).await;
+    rep.eq("サインアップが off：申し込み".into(), st, 400);
+
+    set_site(admin, json!({ "signup": "on", "signup_captcha": "off" })).await;
+    let (st, v) = guest.get("/api/signup-token").await;
+    rep.eq("CAPTCHA が off なら画像は無い".into(), (st, v["image"].is_null()), (200, true));
+    // 発行から3秒たたないうちは断る（使用済みにはしない）
+    let token = v["token"].as_str().unwrap_or_default().to_string();
+    let (st, _) = guest.req(Method::POST, "/api/signup", Some(form("su-dave", "SuDave", &token))).await;
+    rep.eq("発行直後の申し込み".into(), st, 400);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    // 他のサイトからの送信
+    let res = reqwest::Client::new()
+        .post(format!("{}/api/signup", w.base))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("sec-fetch-site", "cross-site")
+        .body(form("su-dave", "SuDave", &token).to_string())
+        .send()
+        .await
+        .unwrap();
+    rep.eq("他のサイトからの申し込み".into(), res.status().as_u16(), 403);
+    let (st, v) = guest.req(Method::POST, "/api/signup", Some(form("su-dave", "  Su\u{200B}Dave ", &token))).await;
+    rep.eq("申し込み".into(), (st, v["status"].as_str()), (202, Some("pending")));
+    let (st, _) = guest.req(Method::POST, "/api/signup", Some(form("su-erin", "SuErin", &token))).await;
+    rep.eq("使ったトークンでもう一度".into(), st, 400);
+
+    // ほかのユーザーと見分けのつかない名前は断る（承認待ちの人も含む）
+    for (what, username, display) in [
+        ("ユーザー名が既存のユーザーと同じ（大文字・小文字違い）", "Alice", "Someone"),
+        ("表示名が既存のユーザー名と同じ（見えない文字入り）", "su-frank", "a\u{2060}lice"),
+        ("表示名が承認待ちの人と同じ", "su-grace", "SUDAVE"),
+    ] {
+        let t = signup_token(guest).await;
+        let (st, _) = guest.req(Method::POST, "/api/signup", Some(form(username, display, &t))).await;
+        rep.eq(what.into(), st, 400);
+    }
+    // ハニーポット：受け付けたように見せて、作らない
+    let t = signup_token(guest).await;
+    let mut hp = form("su-henry", "SuHenry", &t);
+    hp["website"] = json!("http://spam.example");
+    let (st, _) = guest.req(Method::POST, "/api/signup", Some(hp)).await;
+    rep.eq("ハニーポット".into(), st, 202);
+
+    // 承認待ち：ログインできない
+    let login = |u: &'static str| async move {
+        guest.req(Method::POST, "/api/login", Some(json!({ "username": u, "password": PASSWORD }))).await
+    };
+    let (st, v) = login("su-dave").await;
+    rep.eq(
+        "承認待ちのログイン".into(),
+        (st, v["error"].as_str().is_some_and(|m| m.contains("承認待ち")) || v.to_string().contains("承認待ち")),
+        (400, true),
+    );
+
+    // 管理画面：承認待ちとひとこと、バッジの数
+    let (_, users) = admin.get("/api/users").await;
+    let find = |users: &Value, name: &str| users.as_array().unwrap().iter().find(|u| u["username"] == json!(name)).cloned();
+    let dave = find(&users, "su-dave").unwrap_or_default();
+    rep.eq(
+        "承認待ちの印・表示名（見えない文字を除く）・ひとこと".into(),
+        (dave["is_pending"].as_bool(), dave["display_name"].as_str(), dave["signup_note"].as_str()),
+        (Some(true), Some("SuDave"), Some("よろしく\nお願いします")),
+    );
+    rep.eq("ハニーポットの申し込みは作らない".into(), find(&users, "su-henry").is_none(), true);
+    let (_, v) = admin.get("/api/admin/comments/count").await;
+    rep.eq("承認待ちの数（バッジ）".into(), v["signups"].as_i64(), Some(1));
+    let (st, _) = w.c(Role::Outsider).get("/api/admin/comments/count").await;
+    rep.eq("管理者でない人は数を読めない".into(), st, 403);
+
+    // 承認待ちにできるのは承認と削除だけ
+    let path = format!("/api/users/{}", dave["id"].as_i64().unwrap_or_default());
+    let (st, _) = admin.req(Method::PUT, &path, Some(json!({ "is_admin": true }))).await;
+    rep.eq("承認待ちを管理者にする".into(), st, 400);
+    let (st, _) = w.c(Role::Outsider).req(Method::PUT, &path, Some(json!({ "approve": true }))).await;
+    rep.eq("管理者でない人が承認する".into(), st, 403);
+    let (st, v) = admin.req(Method::PUT, &path, Some(json!({ "approve": true }))).await;
+    rep.eq(
+        "承認する（ひとことは消す）".into(),
+        (st, v["is_pending"].as_bool(), v.get("signup_note").is_none()),
+        (200, Some(false), true),
+    );
+    let (st, _) = admin.req(Method::PUT, &path, Some(json!({ "approve": true }))).await;
+    rep.eq("承認済みをもう一度承認".into(), st, 400);
+    let (st, _) = login("su-dave").await;
+    rep.eq("承認したあとはログインできる".into(), st, 200);
+    let (_, v) = admin.get("/api/admin/comments/count").await;
+    rep.eq("承認したら数が減る".into(), v["signups"].as_i64(), Some(0));
+
+    // 却下（削除）
+    let t = signup_token(guest).await;
+    let (st, _) = guest.req(Method::POST, "/api/signup", Some(form("su-ivan", "SuIvan", &t))).await;
+    rep.eq("2人目の申し込み".into(), st, 202);
+    let (_, users) = admin.get("/api/users").await;
+    let ivan = find(&users, "su-ivan").unwrap_or_default();
+    let (st, _) = admin.req(Method::DELETE, &format!("/api/users/{}", ivan["id"].as_i64().unwrap_or_default()), None).await;
+    rep.eq("却下（削除）".into(), st, 200);
+    let (st, _) = login("su-ivan").await;
+    rep.eq("却下した人はログインできない".into(), st, 400);
+
+    set_site(admin, json!({ "signup": "off", "signup_captcha": "on" })).await;
 }
 
 /// MariaDB と SQLite で動きが変わりうるところ（ROADMAP 段階8）。どちらの DB でも同じ結果になることを確かめる

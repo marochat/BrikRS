@@ -32,6 +32,10 @@ pub struct Model {
     pub parent_checked_at: Option<DateTimeUtc>,
     /// 最後に写した親のアイコンの URL
     pub parent_avatar: Option<String>,
+    /// サインアップで申し込み、管理者の承認を待っている（ログインできない）
+    pub is_pending: bool,
+    /// 申し込みのときの、管理者あてのひとこと（承認したら消す）
+    pub signup_note: Option<String>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

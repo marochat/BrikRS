@@ -19,6 +19,7 @@ pub(crate) mod search;
 pub(crate) mod monitor;
 pub(crate) mod session;
 pub(crate) mod site;
+mod signup;
 mod snippets;
 mod tokens;
 mod tweet;
@@ -52,6 +53,8 @@ pub fn router() -> Router<AppState> {
         .route("/me/avatar", put(avatar::set_mine))
         .route("/login", post(session::login))
         .route("/login/totp", post(session::login_totp))
+        .route("/signup", post(signup::create))
+        .route("/signup-token", get(signup::form_token))
         .route("/me/totp", get(totp::status))
         .route("/me/totp/setup", post(totp::setup))
         .route("/me/totp/enable", post(totp::enable))
@@ -156,6 +159,11 @@ pub struct PublicUser {
     pub avatar: Option<String>,
     /// 親の BrikRS から来たユーザー（表示名・アイコン・パスワード・2段階認証・管理者かどうかは親で変える）
     pub from_parent: bool,
+    /// サインアップの申し込みで、管理者の承認待ち（管理画面のユーザー一覧にだけ出る。本人はログインできない）
+    pub is_pending: bool,
+    /// 申し込みのときの、管理者あてのひとこと
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signup_note: Option<String>,
 }
 
 impl From<user::Model> for PublicUser {
@@ -173,6 +181,8 @@ impl From<user::Model> for PublicUser {
             api_only,
             avatar,
             from_parent,
+            is_pending: u.is_pending,
+            signup_note: u.signup_note,
         }
     }
 }

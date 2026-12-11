@@ -49,6 +49,10 @@ pub struct SiteSettings {
     pub timeline_activity_days: String,
     /// サイトの形。wiki（既定）/ board（掲示板専用：サイドバーは掲示板の一覧、ナビバーは新着スレッド、ゲストのトップはすべてのスレッド）
     pub site_mode: String,
+    /// サインアップ（承認制）。off（既定）/ on。申し込みは管理者が承認するまでログインできない
+    pub signup: String,
+    /// サインアップに画像の CAPTCHA を付けるか。on（既定）/ off
+    pub signup_captcha: String,
 }
 
 pub type SharedSite = Arc<RwLock<SiteSettings>>;
@@ -70,6 +74,8 @@ impl Default for SiteSettings {
             sitemap_posts: "on".into(),
             timeline_activity_days: "7".into(),
             site_mode: "wiki".into(),
+            signup: "off".into(),
+            signup_captcha: "on".into(),
         }
     }
 }
@@ -89,6 +95,14 @@ impl SiteSettings {
 
     pub fn sitemap_posts_on(&self) -> bool {
         self.sitemap_posts == "on"
+    }
+
+    pub fn signup_on(&self) -> bool {
+        self.signup == "on"
+    }
+
+    pub fn signup_captcha_on(&self) -> bool {
+        self.signup_captcha == "on"
     }
 
     /// 掲示板専用のサイトか
@@ -166,6 +180,8 @@ pub async fn update(
         sitemap_posts: req.sitemap_posts,
         timeline_activity_days: req.timeline_activity_days.trim().to_string(),
         site_mode: req.site_mode,
+        signup: req.signup,
+        signup_captcha: req.signup_captcha,
     };
     if !matches!(s.site_mode.as_str(), "wiki" | "board") {
         return Err(AppError::BadRequest("サイトの形は wiki か board にしてください".into()));
@@ -186,7 +202,7 @@ pub async fn update(
             )));
         }
     }
-    for v in [&s.guest_comments, &s.reactions, &s.comment_captcha, &s.sitemap_posts] {
+    for v in [&s.guest_comments, &s.reactions, &s.comment_captcha, &s.sitemap_posts, &s.signup, &s.signup_captcha] {
         if !SWITCHES.contains(&v.as_str()) {
             return Err(AppError::BadRequest("不明な設定値です".into()));
         }
@@ -246,6 +262,8 @@ mod tests {
                 "guest_comments",
                 "image_max_px",
                 "reactions",
+                "signup",
+                "signup_captcha",
                 "site_mode",
                 "sitemap_posts",
                 "tagline",
@@ -254,6 +272,6 @@ mod tests {
                 "title"
             ]
         );
-        assert!(!s.guest_comments_on() && !s.reactions_on() && s.comment_captcha_on());
+        assert!(!s.guest_comments_on() && !s.reactions_on() && s.comment_captcha_on() && !s.signup_on());
     }
 }

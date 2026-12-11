@@ -224,7 +224,12 @@ async fn load_current_user(parts: &Parts, state: &AppState) -> AppResult<Option<
     else {
         return Ok(None);
     };
-    let Some(u) = user::Entity::find_by_id(sess.user_id).one(&state.db).await? else {
+    // 承認待ちのユーザーはセッションを持たないはずだが、念のためログインしていない扱いにする
+    let Some(u) = user::Entity::find_by_id(sess.user_id)
+        .filter(user::Column::IsPending.eq(false))
+        .one(&state.db)
+        .await?
+    else {
         return Ok(None);
     };
     Ok(Some(CurrentUser {

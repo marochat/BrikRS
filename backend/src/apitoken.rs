@@ -170,7 +170,8 @@ pub async fn authenticate(parts: &Parts, state: &AppState) -> AppResult<TokenUse
     if tok.revoked_at.is_some() || tok.expires_at.is_some_and(|e| e <= now) {
         return Err(AppError::InvalidToken);
     }
-    let Some(u) = user::Entity::find_by_id(tok.user_id).one(&state.db).await? else {
+    // 承認待ちのユーザーはトークンを作れないが、念のため断る
+    let Some(u) = user::Entity::find_by_id(tok.user_id).one(&state.db).await?.filter(|u| !u.is_pending) else {
         return Err(AppError::InvalidToken);
     };
     if !per_token().allow(&tok.id.to_string()) {

@@ -72,6 +72,14 @@ pub async fn login(
         ));
     };
 
+    // 承認待ち：パスワードが合っていてもログインさせない（失敗には数えない。本人なので）
+    if u.is_pending {
+        record_login(&st.db, &u.username, &ip, &headers, "pending", false).await;
+        return Err(AppError::BadRequest(
+            "このアカウントは管理者の承認待ちです。承認されるまでログインできません".into(),
+        ));
+    }
+
     // パスワードが通ったことは記録する（2段階認証が有効なら、ログインの完了はコードの確認後）
     record_login(&st.db, &u.username, &ip, &headers, "password", true).await;
 
@@ -224,9 +232,14 @@ pub async fn set_display_name(
     Json(req): Json<DisplayNameReq>,
 ) -> AppResult<Json<PublicUser>> {
     super::users::refuse_parent(&cu.user)?;
-    super::users::validate_display_name(&req.display_name)?;
+    let name = crate::guest::clean_name(&req.display_name);
+    super::users::validate_display_name(&name)?;
+    // 他の人のユーザー名・表示名と見分けのつかない名前にはしない（なりすまし防止。サインアップと同じ）
+    if crate::guest::name_is_reserved(&st, &name, Some(cu.user.id)).await? {
+        return Err(AppError::BadRequest("ほかのユーザーと同じ名前は使えません".into()));
+    }
     let mut am: user::ActiveModel = cu.user.into();
-    am.display_name = Set(req.display_name.trim().to_string());
+    am.display_name = Set(name);
     Ok(Json(am.update(&st.db).await?.into()))
 }
 

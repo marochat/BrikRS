@@ -165,6 +165,25 @@ export default function SitePanel() {
         </div>
       </div>
       <div className="card shadow-sm">
+        <div className="card-header brand-font">アカウントの申し込み（サインアップ）</div>
+        <div className="card-body vstack gap-3">
+          <SwitchRow
+            label="サインアップ（承認制）"
+            help="ログイン画面に「アカウントを申し込む」を出します。申し込みには画像認証（CAPTCHA）が要り、管理者が「管理 › ユーザー」で承認するまでログインできません。承認したアカウントはほかのユーザーと同じ編集者になるので、変えられたくないページは🔐ロックしておきます。メールアドレスは預からないため、パスワードを忘れた人は管理者が再設定します。"
+            value={form.signup}
+            onChange={(v) => change({ signup: v })}
+          />
+          <SwitchRow
+            label="申し込みの画像認証（CAPTCHA）"
+            help="申し込みの送信時に、画像の文字を入力してもらいます。機械による大量の申し込みを防ぐため、ふつうは有効のままにします。"
+            value={form.signup_captcha}
+            disabled={form.signup !== 'on'}
+            onChange={(v) => change({ signup_captcha: v })}
+          />
+          {saveRow}
+        </div>
+      </div>
+      <div className="card shadow-sm">
         <div className="card-header brand-font">画像のアップロード</div>
         <div className="card-body vstack gap-3">
           <label className="form-label mb-0">

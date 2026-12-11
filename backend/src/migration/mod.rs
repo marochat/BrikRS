@@ -23,6 +23,7 @@ mod m20261209_000001_owner_edit_only;
 mod m20261210_000001_oauth_trusted;
 mod m20261210_000002_parent_users;
 mod m20261211_000001_sqlite_baseline;
+mod m20261211_000002_signup;
 
 /// MariaDB のマイグレーション。
 ///
@@ -57,6 +58,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261209_000001_owner_edit_only::Migration),
             Box::new(m20261210_000001_oauth_trusted::Migration),
             Box::new(m20261210_000002_parent_users::Migration),
+            Box::new(m20261211_000002_signup::Migration),
         ]
     }
 }
@@ -68,7 +70,10 @@ pub struct SqliteMigrator;
 #[async_trait::async_trait]
 impl MigratorTrait for SqliteMigrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261211_000001_sqlite_baseline::Migration)]
+        vec![
+            Box::new(m20261211_000001_sqlite_baseline::Migration),
+            Box::new(m20261211_000002_signup::Migration),
+        ]
     }
 }
 

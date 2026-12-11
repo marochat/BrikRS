@@ -7,6 +7,7 @@ const KIND_LABEL: Record<string, string> = {
   password: 'パスワード',
   totp: '2段階認証',
   blocked: '回数制限で拒否',
+  pending: '承認待ちのアカウント',
 }
 
 const fmt = (iso: string) => new Date(iso).toLocaleString('ja-JP')

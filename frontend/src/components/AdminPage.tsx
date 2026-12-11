@@ -25,7 +25,7 @@ const PERIODS = [7, 30, 90] as const
 
 /** 管理者の画面：ユーザー管理、グループ管理、サイトの設定、ゲストコメントの承認、アクセス解析、ログイン監視、OAuth クライアント */
 export default function AdminPage() {
-  const { pendingComments, refreshPendingComments } = useApp()
+  const { pendingComments, pendingSignups, refreshPendingComments } = useApp()
   const [tab, setTab] = useState<Tab>(() => (TABS.some((t) => `#${t.id}` === location.hash) ? (location.hash.slice(1) as Tab) : 'users'))
   const [days, setDays] = useState<number>(30)
 
@@ -51,6 +51,11 @@ export default function AdminPage() {
                 {t.id === 'comments' && pendingComments > 0 && (
                   <span className="badge rounded-pill text-bg-danger ms-1">{pendingComments}</span>
                 )}
+                {t.id === 'users' && pendingSignups > 0 && (
+                  <span className="badge rounded-pill text-bg-danger ms-1" title="承認待ちのアカウント">
+                    {pendingSignups}
+                  </span>
+                )}
               </button>
             </li>
           ))}
@@ -70,7 +75,7 @@ export default function AdminPage() {
           </div>
         )}
       </div>
-      {tab === 'users' && <UsersAdmin />}
+      {tab === 'users' && <UsersAdmin onChanged={refreshPendingComments} />}
       {tab === 'groups' && <GroupsPanel />}
       {tab === 'site' && <SitePanel />}
       {tab === 'comments' && <CommentsPanel onChanged={refreshPendingComments} />}

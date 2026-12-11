@@ -2550,6 +2550,12 @@ div.bookmark-card:not(:has(.bookmark-image)) .bookmark-text {
   flex: 1 1 200px;
 }
 
+.signup-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+
 .admin-comment-list {
   list-style: none;
   margin: 0;

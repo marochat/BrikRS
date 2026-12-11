@@ -10,7 +10,8 @@ const AvatarEditor = lazy(() => import('./AvatarEditor'))
 
 const emptyForm = { username: '', display_name: '', password: '', is_admin: false, api_only: false }
 
-export default function UsersAdmin() {
+/** onChanged：承認待ちの数が変わったとき（ナビバーのバッジを数え直す） */
+export default function UsersAdmin({ onChanged }: { onChanged?: () => void }) {
   const { me, setMe } = useApp()
   const [users, setUsers] = useState<User[]>([])
   const [form, setForm] = useState(emptyForm)
@@ -37,6 +38,24 @@ export default function UsersAdmin() {
     } catch (e) {
       setError((e as Error).message)
     }
+  }
+
+  // サインアップの申し込み（承認待ち）は、ふつうの一覧とは分けて出す
+  const pending = users.filter((u) => u.is_pending)
+  const active = users.filter((u) => !u.is_pending)
+
+  const approve = (u: User) =>
+    run(async () => {
+      await api.updateUser(u.id, { approve: true })
+      onChanged?.()
+    })
+
+  const reject = (u: User) => {
+    if (confirm(`${u.display_name}（${u.username}）の申し込みを却下しますか？（アカウントは削除されます）`))
+      run(async () => {
+        await api.deleteUser(u.id)
+        onChanged?.()
+      })
   }
 
   const create = (e: React.FormEvent) => {
@@ -89,6 +108,41 @@ export default function UsersAdmin() {
   return (
     <div className="vstack gap-4">
       {error && <p className="error">{error}</p>}
+      {pending.length > 0 && (
+        <div className="card shadow-sm border-warning">
+          <div className="card-header brand-font">承認待ちのアカウント（{pending.length}）</div>
+          <div className="card-body vstack gap-2">
+            <p className="form-text m-0">
+              サインアップで申し込まれたアカウントです。承認するとログインできるようになり、ほかのユーザーと同じ編集者になります。
+              却下するとアカウントは削除されます。承認しないまま保存期間（GUEST_IP_RETENTION_DAYS、既定 90 日）を過ぎたものは自動で消えます。
+            </p>
+            <ul className="list-group">
+              {pending.map((u) => (
+                <li className="list-group-item d-flex flex-wrap align-items-start gap-2" key={u.id}>
+                  <div className="flex-grow-1 signup-item">
+                    <div>
+                      <strong>{u.display_name}</strong> <span className="muted">（{u.username}）</span>
+                    </div>
+                    {u.signup_note ? (
+                      <div className="signup-note small">{u.signup_note}</div>
+                    ) : (
+                      <div className="muted small">（ひとことなし）</div>
+                    )}
+                  </div>
+                  <div className="row-actions">
+                    <button className="btn btn-sm btn-primary" onClick={() => approve(u)}>
+                      承認
+                    </button>
+                    <button className="btn btn-sm btn-outline-danger ms-1" onClick={() => reject(u)}>
+                      却下
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
       <div className="card shadow-sm">
         <div className="table-responsive">
           <table className="table table-hover align-middle mb-0 user-table">
@@ -103,7 +157,7 @@ export default function UsersAdmin() {
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => (
+              {active.map((u) => (
                 <Fragment key={u.id}>
                   <tr>
                     <td>{u.username}</td>

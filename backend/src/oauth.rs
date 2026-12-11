@@ -451,7 +451,7 @@ async fn token_inner(st: &AppState, headers: &HeaderMap, form: &HashMap<String, 
                     return Err(bad("invalid_grant", "認可コードは使用済みです").into());
                 }
             };
-            let Some(u) = user::Entity::find_by_id(tok.user_id).one(&st.db).await? else {
+            let Some(u) = user::Entity::find_by_id(tok.user_id).one(&st.db).await?.filter(|u| !u.is_pending) else {
                 return Err(bad("invalid_grant", "ユーザーがいません").into());
             };
             let scope = narrower(&tok.scope, &client.max_scope).to_string();

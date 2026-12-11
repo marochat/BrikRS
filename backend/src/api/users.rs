@@ -87,6 +87,29 @@ pub async fn create_user(
     password: Option<String>,
     is_admin: bool,
 ) -> AppResult<user::Model> {
+    insert_user(db, username, display_name, password, is_admin, None).await
+}
+
+/// サインアップの申し込み：承認待ちのユーザーを作る（承認待ちでない時間を作らないよう、1回の INSERT で）
+pub(crate) async fn create_pending_user(
+    db: &sea_orm::DatabaseConnection,
+    username: &str,
+    display_name: &str,
+    password: String,
+    note: Option<String>,
+) -> AppResult<user::Model> {
+    insert_user(db, username, display_name, Some(password), false, Some(note)).await
+}
+
+/// pending が Some なら承認待ち（中身は申し込みのひとこと）
+async fn insert_user(
+    db: &sea_orm::DatabaseConnection,
+    username: &str,
+    display_name: &str,
+    password: Option<String>,
+    is_admin: bool,
+    pending: Option<Option<String>>,
+) -> AppResult<user::Model> {
     validate_username(username)?;
     validate_display_name(display_name)?;
     if password.is_none() && is_admin {
@@ -115,6 +138,8 @@ pub async fn create_user(
         password_hash: Set(hash),
         is_admin: Set(is_admin),
         created_at: Set(Utc::now()),
+        is_pending: Set(pending.is_some()),
+        signup_note: Set(pending.flatten()),
         ..Default::default()
     }
     .insert(db)
@@ -167,6 +192,9 @@ pub struct UpdateReq {
     /// 戻すときは password で新しいパスワードを設定する
     #[serde(default)]
     disable_password: bool,
+    /// サインアップの申し込みを承認する（承認待ちのユーザーにできるのは、承認と削除＝却下だけ）
+    #[serde(default)]
+    approve: bool,
 }
 
 pub async fn update(
@@ -181,6 +209,22 @@ pub async fn update(
         .ok_or(AppError::NotFound)?;
     // 親から来たユーザーは、ここでは削除だけ（変えるのは親で）
     refuse_parent(&u)?;
+    if u.is_pending {
+        if !req.approve {
+            return Err(AppError::BadRequest(
+                "承認待ちのユーザーです。先に承認するか、削除（却下）してください".into(),
+            ));
+        }
+        let mut am: user::ActiveModel = u.into();
+        am.is_pending = Set(false);
+        am.signup_note = Set(None);
+        let u = am.update(&st.db).await?;
+        tracing::info!(username = %u.username, by = %me.user.username, "signup approved");
+        return Ok(Json(u.into()));
+    }
+    if req.approve {
+        return Err(AppError::BadRequest("承認待ちのユーザーではありません".into()));
+    }
     if req.disable_password && req.password.is_some() {
         return Err(AppError::BadRequest("パスワードの設定と無効化は一緒にできません".into()));
     }
@@ -196,8 +240,9 @@ pub async fn update(
     }
     let mut am: user::ActiveModel = u.into();
     if let Some(name) = req.display_name {
+        let name = crate::guest::clean_name(&name);
         validate_display_name(&name)?;
-        am.display_name = Set(name.trim().to_string());
+        am.display_name = Set(name);
     }
     if let Some(admin) = req.is_admin {
         if id == me.user.id && !admin {

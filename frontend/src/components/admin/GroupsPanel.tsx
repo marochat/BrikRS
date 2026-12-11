@@ -16,7 +16,8 @@ export default function GroupsPanel() {
     Promise.all([api.listGroups(), api.listUsers()])
       .then(([g, u]) => {
         setGroups(g)
-        setUsers(u)
+        // 承認待ちのアカウントはグループに入れない（承認してから）
+        setUsers(u.filter((x) => !x.is_pending))
       })
       .catch((e) => setError(e.message))
   useEffect(() => {
