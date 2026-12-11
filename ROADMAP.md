@@ -21,6 +21,7 @@
 | 合間 | sitemap.xml・予約投稿（済み） | 小さくすぐ効くもの | 0.23 |
 | 6 | 掲示板（`layout = "board"`・スレッドの一覧と画面・未読・本人だけが編集・サイトの形） | 使っていない外部の BBS を廃止したあとの「掲示板」の枝。今のページのツリーの上に作る | 0.27〜 |
 | 7 | 複数の BrikRS を1か所の管理者で（親のアカウントでログイン） | テーマごとの wiki・掲示板などを別のホスト名で立て、親の管理者がまとめて管理する | 0.31〜 |
+| 8 | SQLite 対応（`DATABASE_URL` で MariaDB と切り替え） | 1コンテナだけで動かせるようにする。`/data` を取ればバックアップになる | 0.32〜 |
 
 **wasm を入れる目的**
 
@@ -538,6 +539,57 @@
 
 ---
 
+## 段階8：SQLite 対応
+
+- **ねらい**（2026-12-11 に検討）：1コンテナで動く強みを活かし、MariaDB を用意しなくても BrikRS だけで動かせるようにする。DB のファイルを `/data` に置けば、アップロード画像と一緒に `./data` を取るだけでバックアップになる。段階7の子のように小さなサイトをいくつも立てるときにも楽になる
+- **形の判断**
+  - **1つのバイナリで両方に対応し、`DATABASE_URL` の書き方（`mysql://` か `sqlite://`）で切り替える**。イメージは今までどおり1種類。cargo の feature で分けることはしない
+  - jagha の本番は MariaDB のまま。SQLite は新しく立てるサイト向けとして始める
+- **ファイル・行数は 0.31.3 時点のもの**
+
+### 8-1 SQLite で動かす（0.32.0）
+
+- **マイグレーション**（いちばん大きい）
+  - 今の 22 本のうちいくつかは、sea-query の SQLite 版で動かない
+    - 1つの `alter_table` に複数の操作がある（prototype2・draft_layout ほか）→ SQLite は1つずつしか受け付けず panic する
+    - 既存のテーブルへの `add_foreign_key`（`m20261206_000001_oauth.rs`）、`drop_foreign_key` → SQLite では作れない
+  - **SQLite 用に「0.31 時点のスキーマを一度に作る」ベースラインを1本作る**。SQLite の Migrator は `[sqlite_baseline, これから足すもの…]`、MariaDB は今の 22 本のまま
+  - これから足すマイグレーションは、両方で動く書き方にする（`alter_table` 1回につき操作は1つ、外部キーは `create_table` の中で作る）。README の設計メモにルールとして書く
+  - ベースラインと MariaDB のスキーマが同じか（列・索引・一意・外部キー）を、テストで比べる
+- **`api/monitor.rs` の生 SQL**：`stmt()` が `DbBackend::MySql` に固定されている。日ごとに集める2本（`DATE(DATE_ADD(created_at, INTERVAL ? MINUTE))`）だけ SQLite 用（`date(created_at, ? || ' minutes')`）に分け、backend は接続から取る。残りの COUNT・GROUP BY はそのまま動く
+- **LIKE のエスケープ**（直さないと検索が黙って壊れる）：MariaDB は `\` が既定のエスケープ文字だが、SQLite には既定が無い。`api/search.rs` を `LikeExpr::new(pat).escape('\\')` にして、両方で同じに動かす
+- **照合順序の違い**
+  - ユーザー名：MariaDB の `_ci` では `Admin` と `admin` は同じ（unique も同じ値として扱う）が、SQLite では別になる。SQLite では列を `COLLATE NOCASE` にする（ASCII なら同じ動き）か、保存時に小文字にそろえる
+  - 検索：MariaDB の unicode_ci は「は＝ば＝ぱ」・全角半角を同じ文字として当てるが、SQLite の LIKE は ASCII の大文字・小文字だけ。最初は README に「当たり方が少し違う」と書く（そろえるかは「先に決めること」6）
+  - 文字数の上限：SQLite は `string_len(64)` などを無視する。サーバー側のチェックで足りているかを、結合テストで長い値を送って確かめる
+- **同時書き込み**
+  - `lock_exclusive()`（`api/pages/mod.rs`、`SELECT … FOR UPDATE`）は SQLite では何もしない
+  - SQLite の普通のトランザクションは、読んでから書くときに他の書き込みとぶつかると、待たずに SQLITE_BUSY で失敗する（busy_timeout も効かない）
+  - **SQLite のときは接続プールを1本にする**（`max_connections(1)`）。書き込みが1つずつになるので上の問題は起きない。身内規模ならクエリはどれも速く、読み込みの順番待ちも問題にならない。変更は `main.rs` だけ
+  - 注意：トランザクションの途中で `txn` でなく `state.db` を使っている箇所があると、接続が1本なので止まったままになる。結合テストを SQLite で流して見つける（止まるので分かる）
+  - 足りなくなったら、書き込み用の1本と読み込み用のプールに分けるか、アプリ側で書き込みのロックを持つ（そのときに考える）
+- **接続の設定**：`sqlite:///data/brikrs.db?mode=rwc`、journal_mode=WAL、busy_timeout=5s、synchronous=NORMAL、foreign_keys=ON（`ON DELETE CASCADE` を前提にしている箇所が多い。sqlx の既定でも ON だが明示する）
+- **バックアップの CLI**：動いている最中の DB ファイル（WAL）をそのままコピーするのは安全でなく、distroless には sqlite3 コマンドが無い。`brikrs backup <出力先>`（中身は `VACUUM INTO`）を足す
+- **compose の例**：`deploy/compose.sqlite.example.yml`（MariaDB 無し、`DATABASE_URL=sqlite:///data/brikrs.db?mode=rwc`）。README に SQLite での動かし方とバックアップ
+- **ビルド**
+  - sea-orm・sea-orm-migration に `sqlx-sqlite` を足す。SQLite は libsqlite3-sys の bundled で静的に入るので、distroless/cc のままで動く。バイナリは 1〜2MB 増える
+  - **セキュリティ**：これまで「ビルドされないので影響なし」としていた libsqlite3-sys（RUSTSEC-2026-0459）がビルドに入る。修正済みの版になっているかを、入れる前に確かめる
+  - Mac の buildx（QEMU）では C のコンパイルが増えるので、ビルドが少し遅くなる
+- **テスト**：`tests/access_matrix.rs` は MariaDB（127.0.0.1:3307）に決め打ち。接続先を環境変数で変えられるようにして、SQLite（一時ファイル）でも同じテストを流す。Docker が無くても結合テストが回せる（Mac での補助開発にも便利）。リリースの前は両方で流す
+- **完了条件**
+  - 結合テストが MariaDB と SQLite の両方で通る
+  - ベースラインと MariaDB のスキーマが一致する（テスト）
+  - 検索で `%` `_` `\` を含む語がそのまま当たる。`Admin` と `admin` を別のユーザーとして作れない
+  - 手で：`compose.sqlite.example.yml` で立ち上げ、初回のサンプルページ・admin の作成、画像のアップロード、`brikrs backup` で取ったファイルからの復元
+
+### 8-2 必要になったら
+
+- **MariaDB から SQLite へ移す**：`brikrs db copy --from mysql://… --to sqlite://…`（エンティティごとに id を保ったままコピー）。既存のサイトを SQLite へ移したくなったとき
+- **検索の正規化**：search_text とクエリを NFKC などで正規化し、MariaDB と SQLite の当たり方をそろえる
+- **読み書きのプールを分ける**：接続1本で遅くなったら
+
+---
+
 ## 合間に入れる小さなもの
 
 ### sitemap.xml
@@ -598,3 +650,5 @@
 3. ~~段階4の MCP サーバーの配布方法（`cargo install` だけでよいか）~~ → stdio 版は `cargo install --git` のまま。手元に入れずに使いたい場合は 4-2 の HTTP でつなぐ（2026-12-06）
 4. ~~4-3 の OAuth クライアントの登録方法（事前登録か DCR か）~~ → **事前登録**（2026-12-06）。誰でも登録できる入口を作らない
 5. ~~自動投稿向けに、新規作成・返信だけの権限を足すか~~ → **`post` を足す**（2026-12-06）。API トークンでも選べるようにする
+6. 段階8で、検索の当たり方の違い（MariaDB の unicode_ci と SQLite の LIKE）を最初の版で正規化までそろえるか（案：後で。8-2）
+7. 段階8で、MariaDB からの移行ツールを最初の版に入れるか（案：後で。8-2）
