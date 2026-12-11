@@ -26,6 +26,7 @@ mod api;
 mod auth;
 mod captcha;
 mod cli;
+mod dbcopy;
 mod entity;
 mod error;
 mod guest;
@@ -66,10 +67,18 @@ fn env_flag(key: &str) -> bool {
     std::env::var(key).is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "yes"))
 }
 
+/// DATABASE_URL の DB につなぎ、マイグレーションを当てる
 async fn connect() -> anyhow::Result<DatabaseConnection> {
     let url = std::env::var("DATABASE_URL").context("DATABASE_URL が未設定です")?;
+    let db = open_db(&url).await?;
+    migration::up(&db).await?;
+    Ok(db)
+}
+
+/// DB につなぐだけ（マイグレーションは当てない）。`brikrs db copy` からも使う
+pub(crate) async fn open_db(url: &str) -> anyhow::Result<DatabaseConnection> {
     let sqlite = url.starts_with("sqlite:");
-    let mut opt = ConnectOptions::new(url);
+    let mut opt = ConnectOptions::new(url.to_string());
     opt.sqlx_logging(false);
     if sqlite {
         // SQLite は接続を1本にして、書き込みを1つずつにする。複数の接続だと、読んでから書くトランザクションが
@@ -85,9 +94,7 @@ async fn connect() -> anyhow::Result<DatabaseConnection> {
         // 常駐メモリを抑えるため接続数は少なめ
         opt.max_connections(5).min_connections(1);
     }
-    let db = Database::connect(opt).await?;
-    migration::up(&db).await?;
-    Ok(db)
+    Ok(Database::connect(opt).await?)
 }
 
 /// CSP。frame-src（埋め込みの iframe を許すオリジン）は埋め込みの登録表（brikrs_core::embed）から作る。
@@ -121,6 +128,9 @@ const USAGE: &str = "\
   brikrs page <list|get|export|post> ...         ページの読み出し・投稿（詳しくは brikrs page --help）
   brikrs backup <出力先のファイル>                 SQLite の DB を1つのファイルに書き出す（動いている最中でもよい。
                                                     出力先がすでにあれば断る。MariaDB では mariadb-dump を使う）
+  brikrs db copy [--from <接続先>] --to <接続先>
+                                                DB の中身を別の DB へ写す（MariaDB ⇔ SQLite。--from を省くと DATABASE_URL）。
+                                                    写し先は空でなければ断る。写すあいだはサーバーを止めておく
   brikrs mail-test                              承認待ちコメントの通知の宛先（COMMENT_NOTIFY_TO）へ試しのメールを送る
   brikrs healthcheck                            起動中のサーバーに問い合わせる（コンテナのヘルスチェック用）
   brikrs --version                              バージョンを表示";
@@ -180,6 +190,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some("backup") => backup_cmd(args.get(1).context(USAGE)?).await,
+        Some("db") => dbcopy::cmd(&args[1..]).await,
         Some("mail-test") => mail_test().await,
         Some("healthcheck") => healthcheck().await,
         Some("--version" | "-V" | "version") => {

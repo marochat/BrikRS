@@ -79,3 +79,11 @@ pub async fn up(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
         _ => Migrator::up(db, None).await,
     }
 }
+
+/// まだ当てていないマイグレーションの数（DB には書き込まない。知らないマイグレーションが当たっていればエラー）
+pub async fn pending(db: &sea_orm::DatabaseConnection) -> Result<usize, DbErr> {
+    Ok(match db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => SqliteMigrator::get_pending_migrations_read_only(db).await?.len(),
+        _ => Migrator::get_pending_migrations_read_only(db).await?.len(),
+    })
+}

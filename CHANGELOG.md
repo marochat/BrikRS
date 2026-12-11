@@ -3,6 +3,22 @@
 BrikRS のバージョンはシステム全体で1つ（`backend/Cargo.toml` が正本、`frontend/package.json` も同じ番号）。
 番号の付け方（0.x 系）：機能追加・DB のマイグレーションを含む → `0.x.0`、不具合の修正だけ → `0.x.y`。
 
+## 0.33.0 - 2026-12-11
+
+### 追加
+- `brikrs db copy [--from <接続先>] --to <接続先>`：DB の中身を別の DB へ写す（MariaDB ⇔ SQLite、ROADMAP 段階8-2）。`--from` を省くと `DATABASE_URL`
+  - id を保ったまま、1つのトランザクションで写す。自動で振る番号の続きも写し元に合わせる（削除したページの id を使い回さない）
+  - 写し先は空の DB でなければ断る。写し元はこの版のマイグレーションが当たっていること（写し元には書き込まない）
+  - 最後に表ごとの行数を比べる。画像などのファイル（`UPLOAD_DIR`・`BRANDING_DIR`）は写さない
+  - SQLite から MariaDB へ写すと、日時の秒より細かい部分は落ちる
+  - README「SQLite で動かす」に、MariaDB から SQLite へ移す手順
+
+### テスト
+- `tests/db_copy.rs`：すべての表に行を入れた DB を、SQLite へ・MariaDB を往復して写し、中身が同じかを確かめる（`db_copy_sqlite` は Docker なし）
+
+### その他
+- DB のマイグレーションは無い
+
 ## 0.32.0 - 2026-12-11
 
 ### 追加
