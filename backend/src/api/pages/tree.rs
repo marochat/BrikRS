@@ -144,11 +144,14 @@ pub async fn trash_checked(db: &DatabaseConnection, acc: &Access, id: i32) -> Ap
     ensure_post_owner(acc, id, acc.summary(id).and_then(|p| p.created_by), "ゴミ箱へ移")?;
     // 見えないページ（他の人の下書きなど）まで一緒にゴミ箱へ入れてしまわないように
     let pairs: Vec<(i32, Option<i32>)> = acc.all().iter().map(|p| (p.id, p.parent_id)).collect();
-    if subtree_levels(&pairs, id).into_iter().flatten().any(|i| acc.hidden().contains(&i)) {
+    let ids: Vec<i32> = subtree_levels(&pairs, id).into_iter().flatten().collect();
+    if ids.iter().any(|i| acc.hidden().contains(i)) {
         return Err(AppError::BadRequest(
             "このページの下に、あなたには見えないページ（他の人の下書きなど）があるため、ゴミ箱へ移せません".into(),
         ));
     }
+    // 掲示板そのもの（やその祖先）を移して、配下の他の人の投稿をまとめてゴミ箱へ入れることもできない
+    ensure_no_others_posts(acc, &ids, "ゴミ箱へ移せません")?;
     trash_page(db, acc.all(), id, user_id).await
 }
 

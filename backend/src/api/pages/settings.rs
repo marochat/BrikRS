@@ -68,6 +68,16 @@ pub async fn update_settings(
             return Err(AppError::BadRequest("「投稿は書いた人だけが編集」は掲示板のページの設定です".into()));
         }
     }
+    // 「投稿は書いた人だけが編集」の掲示板は、表示形式を変えると制限が外れる（掲示板でなくなると判定が効かない）。
+    // 設定そのものと同じく、変えられるのは掲示板を作った人と管理者だけ
+    if p.owner_edit_only
+        && req.layout.as_deref().is_some_and(|l| l != p.layout)
+        && !v.can_manage(p.created_by)
+    {
+        return Err(AppError::BadRequest(
+            "「投稿は書いた人だけが編集」の掲示板の表示形式を変えられるのは、掲示板を作った人と管理者だけです".into(),
+        ));
+    }
     ensure_editable(&acc, &p)?;
     // 公開範囲とグループは組で置き換える（片方だけなら、もう片方は今の値）
     let new_access = match (&req.visibility, &req.group_ids) {

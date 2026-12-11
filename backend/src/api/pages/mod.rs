@@ -337,6 +337,26 @@ fn check_post_owner(v: &Viewer, all: &[PageSummary], id: i32, created_by: Option
     Ok(())
 }
 
+/// ids（ゴミ箱へまとめて移すページ）の中に、「書いた人だけが編集できる」掲示板の配下の、扱えない他の人の投稿があれば断る。
+/// 掲示板そのもの（や、その祖先）をゴミ箱へ移して、配下の他の人の投稿をまとめて消すことを防ぐ
+pub fn ensure_no_others_posts(acc: &Access, ids: &[i32], what: &str) -> AppResult<()> {
+    check_no_others_posts(&acc.viewer, acc.all(), ids, what)
+}
+
+fn check_no_others_posts(v: &Viewer, all: &[PageSummary], ids: &[i32], what: &str) -> AppResult<()> {
+    let by_id: HashMap<i32, &PageSummary> = all.iter().map(|p| (p.id, p)).collect();
+    let blocked = ids.iter().any(|&i| {
+        by_id.get(&i).is_some_and(|p| !v.can_manage(p.created_by)) && in_owner_only_board(all, i)
+    });
+    if blocked {
+        return Err(AppError::BadRequest(format!(
+            "このページの下に、「投稿は書いた人だけが編集」の掲示板の、他の人の投稿があるため、{what}。\
+             扱えるのは、書いた人と管理者だけです"
+        )));
+    }
+    Ok(())
+}
+
 /// ロック中のページと、「書いた人だけが編集できる」掲示板の配下の投稿は、作った人と管理者しか編集できない
 /// （本文・タイトル・設定・版の復元）
 pub fn ensure_editable(acc: &Access, p: &page::Model) -> AppResult<()> {
@@ -568,5 +588,31 @@ mod tests {
         all[0].layout = "timeline".into();
         all[0].owner_edit_only = true;
         assert!(!in_owner_only_board(&all, 1));
+    }
+
+    #[test]
+    fn trashing_a_board_needs_every_post_to_be_yours() {
+        // 掲示板 5（作ったのは 11）の下に、10 のスレッド 1 と 11 の返信 2
+        let mut board = summary(5, None, "board");
+        board.owner_edit_only = true;
+        board.created_by = Some(11);
+        let mut thread = summary(1, Some(5), "page");
+        thread.created_by = Some(10);
+        let mut reply = summary(2, Some(1), "page");
+        reply.created_by = Some(11);
+        let all = vec![board, thread, reply];
+        let owner = Viewer::User { id: 10, is_admin: false, groups: HashSet::new() };
+        let other = Viewer::User { id: 11, is_admin: false, groups: HashSet::new() };
+        let admin = Viewer::User { id: 12, is_admin: true, groups: HashSet::new() };
+        // 掲示板ごと：他の人（10）のスレッドがあるので、11 は断られる。10 も 11 の返信があるので断られる
+        assert!(check_no_others_posts(&other, &all, &[5, 1, 2], "x").is_err());
+        assert!(check_no_others_posts(&owner, &all, &[5, 1, 2], "x").is_err());
+        assert!(check_no_others_posts(&admin, &all, &[5, 1, 2], "x").is_ok());
+        // 自分の返信だけ
+        assert!(check_no_others_posts(&other, &all, &[2], "x").is_ok());
+        // 設定を外せば誰でも
+        let mut all = all;
+        all[0].owner_edit_only = false;
+        assert!(check_no_others_posts(&other, &all, &[5, 1, 2], "x").is_ok());
     }
 }

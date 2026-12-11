@@ -2105,6 +2105,27 @@ async fn check_board_owner_only(w: &World, rep: &mut Report) {
     let tc = Client::token(&w.base, &tok);
     let (st, _) = tc.req(Method::DELETE, &format!("/api/v1/pages/{t}"), None).await;
     rep.eq("書いた人だけ API トークンで他人のスレッドをゴミ箱へ".into(), st, 400);
+    // すり抜け：掲示板の表示形式を変えて制限を外す・掲示板ごとゴミ箱へ（セキュリティ確認その5）
+    let (st, _) = outsider.req(Method::PUT, &format!("/api/pages/{bd}/settings"), Some(json!({ "layout": "page" }))).await;
+    rep.eq("書いた人だけ 他人の掲示板の表示形式を変える".into(), st, 400);
+    rep.eq("書いた人だけ 表示形式を変えられなかったあと".into(), edit_status(outsider, t).await, 400);
+    let (st, _) = outsider.req(Method::PUT, &format!("/api/pages/{bd}/settings"), Some(json!({ "layout": "board" }))).await;
+    rep.eq("書いた人だけ 表示形式を同じ値で送る".into(), st, 200);
+    let (st, _) = outsider.req(Method::DELETE, &format!("/api/pages/{bd}"), None).await;
+    rep.eq("書いた人だけ 他人の投稿のある掲示板をゴミ箱へ".into(), st, 400);
+    let (st, _) = tc.req(Method::DELETE, &format!("/api/v1/pages/{bd}"), None).await;
+    rep.eq("書いた人だけ API トークンで掲示板をゴミ箱へ".into(), st, 400);
+    // 自分のページの下に置かれた掲示板でも、祖先ごとゴミ箱へは移せない
+    let top = w.create(Role::Outsider, "outsider の親ページ", Vis::Public, None, "page", json!([])).await;
+    let bd2 = w.create(Role::Admin, "親の下の掲示板", Vis::Public, Some(top), "board", json!([])).await;
+    admin.ok(Method::PUT, &format!("/api/pages/{bd2}/settings"), json!({ "owner_edit_only": true })).await;
+    w.create(Role::Owner, "alice のスレッド2", Vis::Public, Some(bd2), "page", body("o4")).await;
+    let (st, _) = outsider.req(Method::DELETE, &format!("/api/pages/{top}"), None).await;
+    rep.eq("書いた人だけ 祖先ごとゴミ箱へ".into(), st, 400);
+    // 管理者は表示形式を変えられる（戻しておく）
+    let (st, _) = admin.req(Method::PUT, &format!("/api/pages/{bd2}/settings"), Some(json!({ "layout": "page" }))).await;
+    rep.eq("書いた人だけ 管理者は表示形式を変えられる".into(), st, 200);
+    admin.ok(Method::PUT, &format!("/api/pages/{bd2}/settings"), json!({ "layout": "board" })).await;
     // 設定を外すと、今までどおり誰でも
     admin.ok(Method::PUT, &format!("/api/pages/{bd}/settings"), json!({ "owner_edit_only": false })).await;
     rep.eq("書いた人だけ 外したあと".into(), edit_status(outsider, t).await, 200);
