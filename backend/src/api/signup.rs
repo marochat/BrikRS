@@ -144,7 +144,7 @@ pub async fn create(
 
     // ユーザー名が使われているかは、CAPTCHA を通ってから調べる（ユーザー名の有無を機械的に調べさせない）
     captcha::verify(&req.token, SIGNUP_TARGET, &req.captcha, with_captcha)
-        .map_err(|r| AppError::BadRequest(r.message().into()))?;
+        .map_err(captcha::reject_error)?;
 
     if !daily_limiter().check(&ip) {
         return Err(AppError::TooManyRequests);

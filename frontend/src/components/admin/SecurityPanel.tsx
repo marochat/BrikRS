@@ -7,6 +7,12 @@ const KIND_LABEL: Record<string, string> = {
   scan: 'よく狙われるパス',
   traversal: 'さかのぼり',
   injection: '攻撃らしい値',
+  '4xx_burst': '4xx の連続',
+  token_fail: 'トークンの当て推量',
+  oauth_client: 'OAuth クライアントの認証失敗',
+  csrf: 'CSRF トークンの不一致',
+  cross_site: '他のサイトからの送信',
+  captcha: 'CAPTCHA の不正',
 }
 
 const kindLabel = (k: string) => KIND_LABEL[k] ?? k
@@ -44,7 +50,7 @@ export default function SecurityPanel({ days }: { days: number }) {
         <StatTile
           label="想定外の応答"
           value={data.unexpected}
-          note="404・400 以外を返した記録（0 が正常）"
+          note="よく狙われるパス・さかのぼり・攻撃らしい値に、404・400 以外を返した記録（0 が正常）"
         />
       </div>
 
@@ -196,8 +202,10 @@ export default function SecurityPanel({ days }: { days: number }) {
       </section>
       <p className="muted small m-0">
         どのページにも当たらないリクエストのうち、よく狙われるパス（/.env・/wp-login.php・*.php など）・ディレクトリをさかのぼる手口・
-        攻撃らしい値を含むものを記録しています。応答は 404 で、自動では止めません（止めるのはリバースプロキシの役目）。同じ IP・種類は1分ごとに
-        1行にまとめ、パスはその中の1つを例として残します。記録は一定期間（既定 180日）で自動的に削除されます。
+        攻撃らしい値を含むもの（応答は 404）と、同じ IP からの 401・403・404・405 が5分に30回を超えたもの（4xx の連続）、
+        API トークン・OAuth クライアントの当て推量、CSRF トークンの不一致、他のサイトからの送信、CAPTCHA の不正を記録しています。
+        自動では止めません（止めるのはリバースプロキシの役目）。同じ IP・種類は1分ごとに1行にまとめ、パスはその中の1つを例として残します。
+        記録は一定期間（既定 180日）で自動的に削除されます。
       </p>
     </div>
   )

@@ -17,13 +17,32 @@ pub enum AppError {
     /// 同時編集の衝突。最新の状態を一緒に返す
     Conflict(serde_json::Value),
     Internal(anyhow::Error),
+    /// 不審なアクセスとして数える失敗。応答は中の値と同じで、印（security::Flag）が付く（ROADMAP 段階9-4）
+    Flagged(crate::security::Kind, Box<AppError>),
 }
 
 pub type AppResult<T> = Result<T, AppError>;
 
+impl AppError {
+    /// 不審なアクセスとして数える印を付ける（記録は security::observe が IP・パスと一緒に行う）
+    pub fn flag(self, kind: crate::security::Kind) -> Self {
+        AppError::Flagged(kind, Box::new(self))
+    }
+
+    /// API トークンが無い・使えない（印が付いていても）
+    pub fn is_invalid_token(&self) -> bool {
+        match self {
+            AppError::InvalidToken => true,
+            AppError::Flagged(_, e) => e.is_invalid_token(),
+            _ => false,
+        }
+    }
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, msg) = match self {
+            AppError::Flagged(kind, e) => return crate::security::flag(e.into_response(), kind),
             AppError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "ログインが必要です".into()),
             AppError::InvalidToken => {

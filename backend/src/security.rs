@@ -1,8 +1,13 @@
-//! 不審なアクセスの検出と記録（ROADMAP 段階9-1・9-2）。
+//! 不審なアクセスの検出と記録（ROADMAP 段階9-1・9-2・9-4）。
 //!
-//! - 見るのは、どの経路にも当たらずに fallback へ来たリクエストだけ（API・/p/・静的ファイルなど普段の経路には手を加えない）
+//! - パスの判定は、どの経路にも当たらずに fallback へ来たリクエストだけ（API・/p/・静的ファイルなど普段の経路には手を加えない）
 //! - 判定は固定のリストとの文字列の比較だけ（正規表現・本文の検査・外部への照会はしない）
-//! - 当たったものは index.html ではなく 404 を返し、メモリの表で「IP × 種類」ごとに数える
+//! - 当たったものは index.html ではなく 404 を返す
+//! - 記録は middleware（[`observe`]）がまとめて行う。見るのは応答の状態コードと、応答に付いた印（[`Flag`]）だけ
+//!   - fallback の判定や、すでにある失敗（トークンの当て推量・CSRF など）は、応答に [`Flag`] を付けるだけ（IP を知らなくてよい）
+//!   - 印の無い 401・403・404・405 は IP ごとに数え、5分に [`BURST_THRESHOLD`] 回を超えたら `4xx_burst` として記録する
+//!   - それ以外の応答（ほとんどすべて）では何もしない
+//! - 記録はメモリの表で「IP × 種類」ごとに数える
 //! - DB へはリクエストごとに書かない。予約投稿の確認（scheduled.rs、1分ごと）に相乗りして、まとめて書く
 //! - ブロックはしない（記録だけ）。止めるのはリバースプロキシ（limit_req・fail2ban）の役目
 //!
@@ -16,11 +21,13 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use axum::{
-    extract::{ConnectInfo, State},
+    extract::{ConnectInfo, Request, State},
     http::{HeaderMap, Method, StatusCode, Uri, header},
+    middleware::Next,
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
@@ -35,6 +42,14 @@ const QUERY_SCAN_CHARS: usize = 512;
 /// 1回の INSERT にまとめる行数（SQLite の変数の上限 32766 を超えないように）
 const INSERT_CHUNK: usize = 500;
 
+/// 印の無い 4xx を数える状態コード
+const BURST_STATUSES: [u16; 4] = [401, 403, 404, 405];
+/// IP ごとに、この時間にこの回数を超えたら `4xx_burst` として記録する（普段の閲覧で 404 が続くことはほぼ無い）
+pub const BURST_THRESHOLD: u32 = 30;
+const BURST_WINDOW: Duration = Duration::from_secs(5 * 60);
+/// 4xx を数える表の上限（超えたら窓を過ぎたものを消し、それでもいっぱいなら新しい IP は数えない）
+const MAX_BURST_ENTRIES: usize = 10_000;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     /// よく狙われるパス（/.env・/wp-login.php・*.php など）
@@ -43,6 +58,18 @@ pub enum Kind {
     Traversal,
     /// クエリなどの攻撃らしい値（${jndi:・<script・union select）
     Injection,
+    /// 印の無い 401・403・404・405 が続いた（番号を順に試すなど）
+    Burst4xx,
+    /// DB に無い API トークン（当て推量）
+    TokenFail,
+    /// /oauth/token のクライアントの認証の失敗（secret の当て推量）
+    OauthClient,
+    /// CSRF トークンの不一致
+    Csrf,
+    /// ゲストの書き込みが他のサイトから来た（Sec-Fetch-Site・Origin）
+    CrossSite,
+    /// CAPTCHA・フォーム用トークンの不正（答えの違い・偽のトークン・早すぎる送信）
+    Captcha,
 }
 
 impl Kind {
@@ -51,8 +78,29 @@ impl Kind {
             Kind::Scan => "scan",
             Kind::Traversal => "traversal",
             Kind::Injection => "injection",
+            Kind::Burst4xx => "4xx_burst",
+            Kind::TokenFail => "token_fail",
+            Kind::OauthClient => "oauth_client",
+            Kind::Csrf => "csrf",
+            Kind::CrossSite => "cross_site",
+            Kind::Captcha => "captcha",
         }
     }
+
+    /// パスの判定で見つけたもの（必ず断るので、404・400 以外を返していたら BrikRS 側の問題を疑う）
+    pub fn is_probe(self) -> bool {
+        matches!(self, Kind::Scan | Kind::Traversal | Kind::Injection)
+    }
+}
+
+/// 応答に付ける「不審なアクセスとして数える」印。[`observe`] が見て記録する
+#[derive(Clone, Copy, Debug)]
+pub struct Flag(pub Kind);
+
+/// 応答に印を付ける
+pub fn flag(mut res: Response, kind: Kind) -> Response {
+    res.extensions_mut().insert(Flag(kind));
+    res
 }
 
 // ---------- 判定 ----------
@@ -151,27 +199,42 @@ pub struct Event {
 }
 
 impl Recorder {
-    /// 1回数える。表がいっぱいなら、新しい「IP × 種類」は足さずに捨てた数だけ数える
+    /// 1回数える
     pub fn hit(&self, ip: &str, kind: Kind, sample: &str, user_agent: Option<&str>, status: u16, now: DateTime<Utc>) {
+        self.add(ip, kind, sample, user_agent, status, 1, now);
+    }
+
+    /// n 回数える。表がいっぱいなら、新しい「IP × 種類」は足さずに捨てた数だけ数える
+    #[allow(clippy::too_many_arguments)]
+    pub fn add(
+        &self,
+        ip: &str,
+        kind: Kind,
+        sample: &str,
+        user_agent: Option<&str>,
+        status: u16,
+        n: u32,
+        now: DateTime<Utc>,
+    ) {
         let mut map = self.map.lock().unwrap();
         if let Some(e) = map.get_mut(&(ip.to_string(), kind)) {
-            e.hits = e.hits.saturating_add(1);
+            e.hits = e.hits.saturating_add(n);
             e.last = now;
-            // 想定外の応答を返したものがあれば、そちらを例として残す
-            if !expected_status(status) && expected_status(e.status) {
+            // パスの判定で見つけたもので、想定外の応答を返したものがあれば、そちらを例として残す
+            if kind.is_probe() && !expected_status(status) && expected_status(e.status) {
                 e.status = status;
                 e.sample = clean(sample, 255);
             }
             return;
         }
         if map.len() >= MAX_ENTRIES {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.dropped.fetch_add(u64::from(n), Ordering::Relaxed);
             return;
         }
         map.insert(
             (ip.to_string(), kind),
             Entry {
-                hits: 1,
+                hits: n,
                 first: now,
                 last: now,
                 sample: clean(sample, 255),
@@ -255,24 +318,90 @@ pub async fn flush(db: &impl ConnectionTrait) {
     }
 }
 
+// ---------- 印の無い 4xx を数える ----------
+
+#[derive(Default)]
+struct Bursts(Mutex<HashMap<String, (u32, Instant)>>);
+
+impl Bursts {
+    /// 1回数えて、記録に足す件数を返す。窓の中で閾値に届いたときにそれまでの分をまとめて、そのあとは1件ずつ
+    fn hit(&self, ip: &str) -> u32 {
+        let mut map = self.0.lock().unwrap();
+        if map.len() >= MAX_BURST_ENTRIES {
+            map.retain(|_, (_, t)| t.elapsed() < BURST_WINDOW);
+            if map.len() >= MAX_BURST_ENTRIES && !map.contains_key(ip) {
+                return 0;
+            }
+        }
+        let e = map.entry(ip.to_string()).or_insert((0, Instant::now()));
+        if e.1.elapsed() >= BURST_WINDOW {
+            *e = (0, Instant::now());
+        }
+        e.0 = e.0.saturating_add(1);
+        match e.0.cmp(&BURST_THRESHOLD) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => BURST_THRESHOLD,
+            std::cmp::Ordering::Greater => 1,
+        }
+    }
+}
+
+fn bursts() -> &'static Bursts {
+    static B: OnceLock<Bursts> = OnceLock::new();
+    B.get_or_init(Bursts::default)
+}
+
+// ---------- middleware ----------
+
+/// すべての要求の外側で、応答の状態コードと印だけを見る。
+/// 要求の前に取っておくのは、URI と3つのヘッダーの値（どれも参照の数を増やすだけの複製）
+pub async fn observe(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let addr = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let uri = req.uri().clone();
+    // Body は Sync でないので、要求への参照を await の向こうへ持ち越さない（値だけを取り出しておく）
+    let (ua, real_ip, forwarded) = {
+        let h = req.headers();
+        (h.get(header::USER_AGENT).cloned(), h.get("x-real-ip").cloned(), h.get("x-forwarded-for").cloned())
+    };
+
+    let res = next.run(req).await;
+
+    let status = res.status().as_u16();
+    let flagged = res.extensions().get::<Flag>().map(|f| f.0);
+    if flagged.is_none() && !BURST_STATUSES.contains(&status) {
+        return res;
+    }
+    let Some(addr) = addr else { return res };
+    let mut h = HeaderMap::new();
+    if let Some(v) = real_ip {
+        h.insert("x-real-ip", v);
+    }
+    if let Some(v) = forwarded {
+        h.insert("x-forwarded-for", v);
+    }
+    let ip = auth::client_ip(addr, &h, st.trust_proxy);
+    let ua = ua.as_ref().and_then(|v| v.to_str().ok());
+    let sample = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
+    let now = Utc::now();
+    match flagged {
+        Some(kind) => recorder().hit(&ip, kind, sample, ua, status, now),
+        // 印の付いたものは 4xx の数に入れない（同じ要求を2つの種類で数えないように）
+        None => match bursts().hit(&ip) {
+            0 => {}
+            n => recorder().add(&ip, Kind::Burst4xx, sample, ua, status, n, now),
+        },
+    }
+    res
+}
+
 // ---------- fallback ----------
 
 /// どの経路にも当たらなかったリクエスト。
-/// 不審なものは 404 にして数える。`.` を含むパスは 404。それ以外は今までどおり SPA の index.html
-pub async fn fallback(
-    State(st): State<AppState>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-) -> Response {
+/// 不審なものは印を付けて 404（[`observe`] が記録する）。`.` を含むパスは 404。それ以外は今までどおり SPA の index.html
+pub async fn fallback(State(st): State<AppState>, method: Method, uri: Uri) -> Response {
     let path = uri.path();
     if let Some(kind) = classify(path, uri.query()) {
-        let ip = auth::client_ip(addr, &headers, st.trust_proxy);
-        let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
-        let sample = uri.path_and_query().map_or(path, |p| p.as_str());
-        recorder().hit(&ip, kind, sample, ua, 404, Utc::now());
-        return StatusCode::NOT_FOUND.into_response();
+        return flag(StatusCode::NOT_FOUND.into_response(), kind);
     }
     if method != Method::GET && method != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -427,6 +556,40 @@ mod tests {
         let (ev, dropped) = r.take();
         assert_eq!((ev.len(), dropped), (MAX_ENTRIES, 100));
         assert_eq!(ev.iter().map(|e| u64::from(e.hits)).sum::<u64>(), MAX_ENTRIES as u64 + 1);
+    }
+
+    #[test]
+    fn unexpected_status_is_only_for_probes() {
+        let r = Recorder::default();
+        let t = Utc::now();
+        r.hit("192.0.2.1", Kind::Csrf, "/api/a", None, 403, t);
+        r.hit("192.0.2.1", Kind::Csrf, "/api/b", None, 500, t);
+        let (ev, _) = r.take();
+        assert_eq!((ev[0].status, ev[0].sample.as_str(), ev[0].hits), (403, "/api/a", 2));
+    }
+
+    #[test]
+    fn bursts_count_after_threshold() {
+        let b = Bursts::default();
+        let got: Vec<u32> = (0..BURST_THRESHOLD + 2).map(|_| b.hit("192.0.2.1")).collect();
+        // 閾値に届くまでは 0、届いたときにそれまでの分、そのあとは1件ずつ
+        assert!(got[..BURST_THRESHOLD as usize - 1].iter().all(|&n| n == 0));
+        assert_eq!(&got[BURST_THRESHOLD as usize - 1..], &[BURST_THRESHOLD, 1, 1]);
+        // IP ごとに別
+        assert_eq!(b.hit("192.0.2.2"), 0);
+    }
+
+    #[test]
+    fn bursts_are_bounded() {
+        let b = Bursts::default();
+        for i in 0..MAX_BURST_ENTRIES {
+            b.hit(&format!("10.{}.{}.{}", i / 65536, (i / 256) % 256, i % 256));
+        }
+        // いっぱいで、窓の中のものしかないので、新しい IP は数えない
+        for _ in 0..BURST_THRESHOLD + 1 {
+            assert_eq!(b.hit("192.0.2.1"), 0);
+        }
+        assert_eq!(b.0.lock().unwrap().len(), MAX_BURST_ENTRIES);
     }
 
     #[test]

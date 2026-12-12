@@ -519,8 +519,9 @@ pub async fn login_summary(
 
 // ---------- 不審なアクセス（ROADMAP 段階9-3） ----------
 
-/// この状態コードは「断った」（想定どおり）。それ以外は BrikRS 側の問題を疑う手がかり（段階9-5）
-const EXPECTED_STATUS_SQL: &str = "status IN (400, 404)";
+/// パスの判定で見つけたもの（必ず断る）に、404・400 以外を返した記録。BrikRS 側の問題を疑う手がかり（段階9-5）。
+/// 4xx の連続・トークンの当て推量・CSRF などは、401・403 などを返すのが正常なので含めない
+const UNEXPECTED_SQL: &str = "kind IN ('scan', 'traversal', 'injection') AND status NOT IN (400, 404)";
 
 /// 不審なアクセス（security.rs がまとめて書いた security_events）の集計。
 /// パス・User-Agent は送ってきた人が自由に書ける値なので、画面ではテキストとしてだけ出す
@@ -548,7 +549,7 @@ pub async fn security_summary(
     .await?;
     let unexpected = count(
         db,
-        &format!("SELECT COUNT(*) FROM security_events WHERE last_at >= ? AND NOT {EXPECTED_STATUS_SQL}"),
+        &format!("SELECT COUNT(*) FROM security_events WHERE last_at >= ? AND {UNEXPECTED_SQL}"),
         vec![s()],
     )
     .await?;
@@ -654,8 +655,10 @@ pub async fn security_summary(
 
     let top_paths: Vec<Value> = rows(
         db,
+        // パスの判定で見つけたものだけ（4xx の連続・CSRF などの例は、ふだんの API のパスなので混ぜない）
         "SELECT sample_path, CAST(SUM(hits) AS SIGNED) AS n FROM security_events
-         WHERE last_at >= ? GROUP BY sample_path ORDER BY n DESC LIMIT 15",
+         WHERE last_at >= ? AND kind IN ('scan', 'traversal', 'injection')
+         GROUP BY sample_path ORDER BY n DESC LIMIT 15",
         vec![s()],
     )
     .await?
@@ -675,13 +678,15 @@ pub async fn security_summary(
     .into_iter()
     .map(|r| -> AppResult<Value> {
         let status: i32 = r.try_get("", "status")?;
+        let kind: String = r.try_get("", "kind")?;
+        let probe = matches!(kind.as_str(), "scan" | "traversal" | "injection");
         Ok(json!({
             "ip": r.try_get::<String>("", "ip")?,
-            "kind": r.try_get::<String>("", "kind")?,
+            "unexpected": probe && !matches!(status, 400 | 404),
+            "kind": kind,
             "path": r.try_get::<String>("", "sample_path")?,
             "user_agent": r.try_get::<Option<String>>("", "user_agent")?,
             "status": status,
-            "unexpected": !matches!(status, 400 | 404),
             "hits": r.try_get::<i32>("", "hits")?,
             "first_at": r.try_get::<NaiveDateTime>("", "first_at")?.and_utc(),
             "last_at": r.try_get::<NaiveDateTime>("", "last_at")?.and_utc(),

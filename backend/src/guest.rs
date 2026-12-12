@@ -74,7 +74,7 @@ pub fn check_same_origin(headers: &HeaderMap) -> AppResult<()> {
         return if matches!(site, "same-origin" | "none") {
             Ok(())
         } else {
-            Err(AppError::Forbidden)
+            Err(cross_site())
         };
     }
     let Some(origin) = get(header::ORIGIN.as_str()) else {
@@ -90,8 +90,13 @@ pub fn check_same_origin(headers: &HeaderMap) -> AppResult<()> {
         (Some(o), Some(e)) if o == e => Ok(()),
         // 比べる相手が分からなければ通す（設定の無い開発環境など）
         (_, None) => Ok(()),
-        _ => Err(AppError::Forbidden),
+        _ => Err(cross_site()),
     }
+}
+
+/// 他のサイトからの送信は断り、不審なアクセスとして数える（ROADMAP 段階9-4）
+fn cross_site() -> AppError {
+    AppError::Forbidden.flag(crate::security::Kind::CrossSite)
 }
 
 /// URL の「ホスト[:ポート]」（既定のポートは省く。Host ヘッダーと同じ形）

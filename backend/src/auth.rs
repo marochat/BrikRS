@@ -267,7 +267,7 @@ impl FromRequestParts<AppState> for AuthUser {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
             if !constant_time_eq(sent.as_bytes(), cu.csrf_token.as_bytes()) {
-                return Err(AppError::Forbidden);
+                return Err(AppError::Forbidden.flag(crate::security::Kind::Csrf));
             }
         }
         Ok(AuthUser(cu))

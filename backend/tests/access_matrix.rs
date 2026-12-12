@@ -2232,6 +2232,7 @@ async fn run(db_url: String, tag: &str) {
     check_signup(&w, &mut rep).await;
     check_db_differences(&env, &w, &mut rep).await;
     check_security_events(&env, &w, &mut rep).await;
+    check_security_flags(&env, &w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;
@@ -2383,7 +2384,8 @@ async fn check_security_events(env: &Env, w: &World, rep: &mut Report) {
         let rows = db
             .query_all_raw(sea_orm::Statement::from_string(
                 db.get_database_backend(),
-                "SELECT kind, hits, status, sample_path FROM security_events".to_string(),
+                // パスの判定のものだけ（ほかのテストの 4xx は 4xx_burst として入る）
+                "SELECT kind, hits, status, sample_path FROM security_events WHERE kind IN ('scan', 'traversal', 'injection')".to_string(),
             ))
             .await
             .unwrap();
@@ -2477,12 +2479,111 @@ async fn check_security_events(env: &Env, w: &World, rep: &mut Report) {
     rep.eq("集計 日別の合計".into(), v["daily"].as_array().unwrap().iter().map(|d| d["hits"].as_i64().unwrap()).sum::<i64>(), v["total_hits"].as_i64().unwrap());
     let ip = |a: &str| v["top_ips"].as_array().unwrap().iter().find(|x| x["ip"] == a).cloned().unwrap_or(Value::Null);
     let me = ip("127.0.0.1");
-    rep.eq("集計 IP の種類".into(), me["kinds"].clone(), json!(["injection", "scan", "traversal"]));
+    // ほかのテストの 4xx（4xx_burst）なども入るので、パスの判定の3つがあることだけを見る
+    let kinds: Vec<&str> = me["kinds"].as_array().unwrap().iter().filter_map(|k| k.as_str()).collect();
+    rep.eq("集計 IP の種類".into(), ["injection", "scan", "traversal"].iter().all(|k| kinds.contains(k)), true);
     let x = ip("192.0.2.9");
     rep.eq("集計 IP とログインの成功".into(), (x["hits"].as_i64(), x["login_successes"].as_i64(), x["login_failures"].as_i64()), (Some(4), Some(1), Some(0)));
     let recent = v["recent"].as_array().unwrap().iter().find(|x| x["ip"] == "192.0.2.9").cloned().unwrap_or(Value::Null);
     rep.eq("集計 最近の記録".into(), (recent["status"].as_i64(), recent["unexpected"].as_bool(), recent["user_agent"].as_str()), (Some(500), Some(true), Some("<b>ua</b>")));
     rep.eq("集計 パス".into(), v["top_paths"].as_array().unwrap().iter().any(|p| p["path"] == "/x.php"), true);
+}
+
+/// 種類ごとの件数の合計（security_events）
+async fn security_totals(db: &DatabaseConnection) -> std::collections::BTreeMap<String, i64> {
+    let rows = db
+        .query_all_raw(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            "SELECT kind, hits FROM security_events".to_string(),
+        ))
+        .await
+        .unwrap();
+    let mut t = std::collections::BTreeMap::new();
+    for r in rows {
+        *t.entry(r.try_get::<String>("", "kind").unwrap()).or_default() += i64::from(r.try_get::<i32>("", "hits").unwrap());
+    }
+    t
+}
+
+/// すでにある失敗と、印の無い 4xx の連続を記録する（ROADMAP 段階9-4）
+async fn check_security_flags(env: &Env, w: &World, rep: &mut Report) {
+    let db = Database::connect(env.app_db_url()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let before = security_totals(&db).await;
+    let http = reqwest::Client::new();
+
+    // DB に無い API トークン
+    let res = http
+        .get(format!("{}/api/v1/pages", w.base))
+        .header(header::AUTHORIZATION, format!("Bearer brk_{}", "0".repeat(64)))
+        .send()
+        .await
+        .unwrap();
+    rep.eq("記録 トークンの当て推量の応答".into(), res.status().as_u16(), 401);
+    // /mcp でも同じ 401（印が付いても、OAuth の案内の WWW-Authenticate は今までどおり）
+    let res = http
+        .post(format!("{}/mcp", w.base))
+        .header(header::AUTHORIZATION, "Bearer brk_wrong")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    rep.eq(
+        "記録 /mcp の当て推量".into(),
+        (res.status().as_u16(), res.headers().get(header::WWW_AUTHENTICATE).is_some()),
+        (401, true),
+    );
+    // CSRF トークンの不一致（ログインの Cookie はあるが、ヘッダーが無い）
+    let cookie = w.c(Role::Outsider).cookie.clone().unwrap();
+    let res = http
+        .post(format!("{}/api/pages", w.base))
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(r#"{"title":"x"}"#)
+        .send()
+        .await
+        .unwrap();
+    rep.eq("記録 CSRF の不一致の応答".into(), res.status().as_u16(), 403);
+    // 他のサイトからのゲストの書き込み
+    let res = http
+        .put(format!("{}/api/pages/1/reactions/like", w.base))
+        .header("sec-fetch-site", "cross-site")
+        .send()
+        .await
+        .unwrap();
+    rep.eq("記録 他のサイトからの送信の応答".into(), res.status().as_u16(), 403);
+    // 印の無い 404 が続く（存在しない番号を順に試す）
+    let guest = Client::new(&w.base);
+    let mut statuses = HashSet::new();
+    for i in 0..35 {
+        let (st, _) = guest.get(&format!("/api/pages/{}", 900_000 + i)).await;
+        statuses.insert(st);
+    }
+    rep.eq("記録 番号を順に試す応答".into(), statuses, HashSet::from([404]));
+
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let after = security_totals(&db).await;
+    let diff = |k: &str| after.get(k).copied().unwrap_or(0) - before.get(k).copied().unwrap_or(0);
+    rep.eq("記録 token_fail".into(), diff("token_fail"), 2);
+    rep.eq("記録 csrf".into(), diff("csrf"), 1);
+    rep.eq("記録 cross_site".into(), diff("cross_site"), 1);
+    // 窓の中で閾値（30）に届いたときにそれまでの分をまとめて足すので、35回のうち少なくとも30は入る
+    rep.eq("記録 4xx_burst".into(), diff("4xx_burst") >= 30, true);
+    // 印の付いたものは 4xx の連続に数えない・パスの判定のものは増えない
+    rep.eq("記録 scan は増えない".into(), diff("scan"), 0);
+
+    // 4xx の連続・CSRF などの 401・403 は「想定外の応答」に入れない（9-3 で入れた 500 の1件だけ）
+    let (st, v) = w.c(Role::Admin).get("/api/admin/security?days=7&tz=540").await;
+    rep.eq("集計 想定外の応答はパスの判定のものだけ".into(), (st, v["unexpected"].as_i64()), (200, Some(1)));
+    let unexpected_kinds: HashSet<String> = v["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["unexpected"] == true)
+        .map(|r| r["kind"].as_str().unwrap().to_string())
+        .collect();
+    rep.eq("集計 最近の記録の想定外".into(), unexpected_kinds, HashSet::from(["scan".to_string()]));
 }
 
 async fn check_db_differences(env: &Env, w: &World, rep: &mut Report) {

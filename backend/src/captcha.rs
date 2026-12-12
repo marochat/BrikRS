@@ -19,7 +19,7 @@ use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use crate::auth::random_token;
+use crate::{auth::random_token, error::AppError};
 
 const TTL_SECS: i64 = 15 * 60;
 const MIN_AGE_SECS: i64 = 3;
@@ -142,6 +142,16 @@ impl Reject {
 }
 
 /// 送られてきたトークンを確かめ、使用済みにする
+/// 断った理由を画面に出す誤りにする。偽のトークン・早すぎる送信・答えの違いは、不審なアクセスとして数える
+/// （ROADMAP 段階9-4。期限切れ・使用済み・設定の変更は、普通の利用者にも起きるので数えない）
+pub fn reject_error(r: Reject) -> AppError {
+    let e = AppError::BadRequest(r.message().into());
+    match r {
+        Reject::Invalid | Reject::TooFast | Reject::WrongAnswer => e.flag(crate::security::Kind::Captcha),
+        Reject::Expired | Reject::Used | Reject::CaptchaRequired => e,
+    }
+}
+
 pub fn verify(token: &str, page_id: i32, answer: &str, require_captcha: bool) -> Result<(), Reject> {
     verify_at(token, page_id, answer, require_captcha, Utc::now().timestamp())
 }
@@ -195,6 +205,20 @@ fn verify_at(token: &str, page_id: i32, answer: &str, require_captcha: bool, now
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_suspicious_rejects_are_flagged() {
+        use axum::response::IntoResponse;
+        let flagged = |r: Reject| reject_error(r).into_response().extensions().get::<crate::security::Flag>().is_some();
+        for r in [Reject::Invalid, Reject::TooFast, Reject::WrongAnswer] {
+            assert!(flagged(r));
+        }
+        // 普通の利用者にも起きるもの
+        for r in [Reject::Expired, Reject::Used, Reject::CaptchaRequired] {
+            assert!(!flagged(r));
+        }
+        assert_eq!(reject_error(Reject::WrongAnswer).into_response().status(), 400);
+    }
 
     fn nonce(n: u8) -> String {
         format!("{n:032x}")

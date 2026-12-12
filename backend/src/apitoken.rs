@@ -28,6 +28,7 @@ use crate::{
     entity::{api_token, user},
     error::{AppError, AppResult},
     guest::WindowLimiter,
+    security::Kind,
 };
 
 pub const PREFIX: &str = "brk_";
@@ -139,12 +140,13 @@ pub async fn authenticate(parts: &Parts, state: &AppState) -> AppResult<TokenUse
         return Err(AppError::InvalidToken);
     };
     // DB に無いトークン（当て推量）：制限を超えていれば 429、まだなら数えて 401
+    // どちらも不審なアクセスとして数える（ROADMAP 段階9-4）
     let guessed = || {
         if !failures().check(&fail_key) {
-            return AppError::TooManyRequests;
+            return AppError::TooManyRequests.flag(Kind::TokenFail);
         }
         failures().hit(&fail_key);
-        AppError::InvalidToken
+        AppError::InvalidToken.flag(Kind::TokenFail)
     };
     let token = auth
         .to_str()

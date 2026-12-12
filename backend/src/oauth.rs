@@ -394,11 +394,14 @@ async fn token(
         // 1つの接続の失敗で他の人の接続まで止めないように）。正しいクライアントは、制限を超えていても通す
         Err(TokenError::OAuth(e)) if e.status == StatusCode::UNAUTHORIZED => {
             let fail_key = format!("ip:{}", client_ip(addr, &headers, st.trust_proxy));
+            // どちらも不審なアクセスとして数える（ROADMAP 段階9-4）
+            let kind = crate::security::Kind::OauthClient;
             if !apitoken::failures().check(&fail_key) {
-                return oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down", "失敗が多すぎます。しばらく待ってください").into_response();
+                let res = oauth_error(StatusCode::TOO_MANY_REQUESTS, "slow_down", "失敗が多すぎます。しばらく待ってください");
+                return crate::security::flag(res.into_response(), kind);
             }
             apitoken::failures().hit(&fail_key);
-            e.into_response()
+            crate::security::flag(e.into_response(), kind)
         }
         Err(TokenError::OAuth(e)) => e.into_response(),
         Err(TokenError::App(e)) => e.into_response(),

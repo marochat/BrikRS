@@ -472,6 +472,9 @@ async fn serve() -> anyhow::Result<()> {
         app = app.layer(SetResponseHeaderLayer::if_not_present(HeaderName::from(name), value));
     }
 
+    // 不審なアクセスの記録（応答の状態コードと印だけを見る。ROADMAP 段階9-4）
+    app = app.layer(axum::middleware::from_fn_with_state(state.clone(), security::observe));
+
     let app = app.layer(TraceLayer::new_for_http()).with_state(state);
 
     let addr = std::env::var("BIND_ADDR").unwrap_or("127.0.0.1:8080".into());

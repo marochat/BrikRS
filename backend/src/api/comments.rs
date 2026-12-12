@@ -283,7 +283,7 @@ pub async fn create(
     }
 
     captcha::verify(&req.token, id, &req.captcha, t.policy.captcha)
-        .map_err(|r| AppError::BadRequest(r.message().into()))?;
+        .map_err(captcha::reject_error)?;
 
     if !short_limiter().check(&ip) || !daily_limiter().check(&ip) {
         return Err(AppError::TooManyRequests);

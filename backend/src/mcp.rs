@@ -122,15 +122,15 @@ async fn authenticate(State(state): State<AppState>, req: Request, next: Next) -
             next.run(Request::from_parts(parts, body)).await
         }
         // OAuth が使えるなら、どこで認可を受けるかを知らせる（RFC 9728。claude.ai・Gemini はここから辿る）
-        Err(AppError::InvalidToken) => match crate::oauth::resource_metadata_url() {
+        Err(e) if e.is_invalid_token() => match crate::oauth::resource_metadata_url() {
             Some(url) => {
-                let mut res = AppError::InvalidToken.into_response();
+                let mut res = e.into_response();
                 if let Ok(v) = header::HeaderValue::from_str(&format!("Bearer resource_metadata=\"{url}\"")) {
                     res.headers_mut().insert(header::WWW_AUTHENTICATE, v);
                 }
                 res
             }
-            None => AppError::InvalidToken.into_response(),
+            None => e.into_response(),
         },
         Err(e) => e.into_response(),
     }
