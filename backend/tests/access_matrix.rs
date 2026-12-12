@@ -2446,6 +2446,43 @@ async fn check_security_events(env: &Env, w: &World, rep: &mut Report) {
         false,
     );
     rep.eq("記録の状態コードは 404".into(), samples.iter().all(|(_, s)| *s == 404), true);
+
+    // 管理画面の集計（ROADMAP 段階9-3）。想定外の応答と、同じ IP のログインの成功を突き合わせる
+    let now = chrono::Utc::now();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO security_events (ip, kind, sample_path, user_agent, status, hits, first_at, last_at) VALUES ('192.0.2.9', 'scan', '/x.php', '<b>ua</b>', 500, 4, ?, ?)",
+        [now.into(), now.into()],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO login_attempts (username, ip, kind, success, created_at) VALUES ('alice', '192.0.2.9', 'password', ?, ?)",
+        [true.into(), now.into()],
+    ))
+    .await
+    .unwrap();
+    for r in [Role::Guest, Role::Outsider] {
+        let (st, _) = w.c(r).get("/api/admin/security?days=7&tz=540").await;
+        rep.eq(format!("不審なアクセスの集計 {r:?}"), st != 200, true);
+    }
+    let (st, v) = w.c(Role::Admin).get("/api/admin/security?days=7&tz=540").await;
+    rep.eq("不審なアクセスの集計 管理者".into(), st, 200);
+    let kind_hits = |k: &str| {
+        v["by_kind"].as_array().unwrap().iter().find(|x| x["kind"] == k).map(|x| x["hits"].as_i64().unwrap())
+    };
+    rep.eq("集計 種類".into(), (kind_hits("scan").unwrap_or(0) >= 9, kind_hits("traversal"), kind_hits("injection")), (true, Some(2 + before.get("traversal").copied().unwrap_or(0)), Some(1 + before.get("injection").copied().unwrap_or(0))));
+    rep.eq("集計 想定外の応答".into(), v["unexpected"].as_i64(), Some(1));
+    rep.eq("集計 日別の合計".into(), v["daily"].as_array().unwrap().iter().map(|d| d["hits"].as_i64().unwrap()).sum::<i64>(), v["total_hits"].as_i64().unwrap());
+    let ip = |a: &str| v["top_ips"].as_array().unwrap().iter().find(|x| x["ip"] == a).cloned().unwrap_or(Value::Null);
+    let me = ip("127.0.0.1");
+    rep.eq("集計 IP の種類".into(), me["kinds"].clone(), json!(["injection", "scan", "traversal"]));
+    let x = ip("192.0.2.9");
+    rep.eq("集計 IP とログインの成功".into(), (x["hits"].as_i64(), x["login_successes"].as_i64(), x["login_failures"].as_i64()), (Some(4), Some(1), Some(0)));
+    let recent = v["recent"].as_array().unwrap().iter().find(|x| x["ip"] == "192.0.2.9").cloned().unwrap_or(Value::Null);
+    rep.eq("集計 最近の記録".into(), (recent["status"].as_i64(), recent["unexpected"].as_bool(), recent["user_agent"].as_str()), (Some(500), Some(true), Some("<b>ua</b>")));
+    rep.eq("集計 パス".into(), v["top_paths"].as_array().unwrap().iter().any(|p| p["path"] == "/x.php"), true);
 }
 
 async fn check_db_differences(env: &Env, w: &World, rep: &mut Report) {

@@ -395,6 +395,38 @@ export type LoginSummary = {
   recent_failures: { created_at: string; username: string; ip: string | null; user_agent: string | null; kind: string }[]
 }
 
+/** 不審なアクセス（ROADMAP 段階9-3）。path・user_agent は送ってきた人が自由に書ける値なので、テキストとしてだけ出す */
+export type SecuritySummary = {
+  start_date: string
+  end_date: string
+  total_hits: number
+  unique_ips: number
+  /** 想定外の応答（404・400 以外）を返した記録の数 */
+  unexpected: number
+  by_kind: { kind: string; hits: number; ips: number }[]
+  daily: { date: string; hits: number }[]
+  top_ips: {
+    ip: string
+    hits: number
+    kinds: string[]
+    last_at: string
+    login_failures: number
+    login_successes: number
+  }[]
+  top_paths: { path: string; hits: number }[]
+  recent: {
+    ip: string
+    kind: string
+    path: string
+    user_agent: string | null
+    status: number
+    unexpected: boolean
+    hits: number
+    first_at: string
+    last_at: string
+  }[]
+}
+
 export type TrashItem = {
   id: number
   title: string
@@ -751,6 +783,8 @@ export const api = {
     request<AccessSummary>('GET', `/admin/access?days=${days}&tz=${-new Date().getTimezoneOffset()}`),
   loginSummary: (days: number) =>
     request<LoginSummary>('GET', `/admin/logins?days=${days}&tz=${-new Date().getTimezoneOffset()}`),
+  securitySummary: (days: number) =>
+    request<SecuritySummary>('GET', `/admin/security?days=${days}&tz=${-new Date().getTimezoneOffset()}`),
 
   /** ブロックスニペット（「/」メニューから挿入する、よく使う複数ブロックの組み合わせ） */
   listSnippets: () => request<Snippet[]>('GET', '/snippets'),

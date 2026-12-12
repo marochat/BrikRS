@@ -100,6 +100,7 @@ pub fn router() -> Router<AppState> {
         .route("/pageview", post(monitor::pageview))
         .route("/admin/access", get(monitor::access_summary))
         .route("/admin/logins", get(monitor::login_summary))
+        .route("/admin/security", get(monitor::security_summary))
         .route("/site", get(site::get).put(site::update))
         .route("/pages/{id}/revisions", get(revisions::list))
         .route("/revisions/{id}", get(revisions::get_one))

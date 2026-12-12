@@ -216,8 +216,15 @@ fn stmt(db: &impl ConnectionTrait, sql: &str, values: Vec<SqlValue>) -> Statemen
 
 /// 日付（閲覧している人のタイムゾーン）で区切る式。値の1つ目に、UTC からのずれ（分）を渡す
 fn local_date(db: &impl ConnectionTrait) -> &'static str {
-    match db.get_database_backend() {
-        DbBackend::Sqlite => "date(created_at, ? || ' minutes')",
+    local_date_of(db, "created_at")
+}
+
+/// [`local_date`] の列を選べるもの（列の名前はこのファイルの中の決まった値だけ）
+fn local_date_of(db: &impl ConnectionTrait, col: &'static str) -> &'static str {
+    match (db.get_database_backend(), col) {
+        (DbBackend::Sqlite, "last_at") => "date(last_at, ? || ' minutes')",
+        (DbBackend::Sqlite, _) => "date(created_at, ? || ' minutes')",
+        (_, "last_at") => "DATE(DATE_ADD(last_at, INTERVAL ? MINUTE))",
         _ => "DATE(DATE_ADD(created_at, INTERVAL ? MINUTE))",
     }
 }
@@ -507,6 +514,192 @@ pub async fn login_summary(
         "daily_failures": daily_failures,
         "suspicious_ips": suspicious_ips,
         "recent_failures": recent_failures,
+    })))
+}
+
+// ---------- 不審なアクセス（ROADMAP 段階9-3） ----------
+
+/// この状態コードは「断った」（想定どおり）。それ以外は BrikRS 側の問題を疑う手がかり（段階9-5）
+const EXPECTED_STATUS_SQL: &str = "status IN (400, 404)";
+
+/// 不審なアクセス（security.rs がまとめて書いた security_events）の集計。
+/// パス・User-Agent は送ってきた人が自由に書ける値なので、画面ではテキストとしてだけ出す
+pub async fn security_summary(
+    State(st): State<AppState>,
+    AdminUser(_): AdminUser,
+    Query(q): Query<PeriodQuery>,
+) -> AppResult<Json<Value>> {
+    let (start, start_date, end_date, tz) = period(&q);
+    let db = &st.db;
+    let s = || SqlValue::from(start);
+
+    // SUM は MariaDB では DECIMAL になるので、整数にしてから読む
+    let total_hits = count(
+        db,
+        "SELECT CAST(COALESCE(SUM(hits), 0) AS SIGNED) FROM security_events WHERE last_at >= ?",
+        vec![s()],
+    )
+    .await?;
+    let unique_ips = count(
+        db,
+        "SELECT COUNT(DISTINCT ip) FROM security_events WHERE last_at >= ?",
+        vec![s()],
+    )
+    .await?;
+    let unexpected = count(
+        db,
+        &format!("SELECT COUNT(*) FROM security_events WHERE last_at >= ? AND NOT {EXPECTED_STATUS_SQL}"),
+        vec![s()],
+    )
+    .await?;
+
+    let by_kind: Vec<Value> = rows(
+        db,
+        "SELECT kind, CAST(SUM(hits) AS SIGNED) AS n, COUNT(DISTINCT ip) AS ips
+         FROM security_events WHERE last_at >= ? GROUP BY kind ORDER BY n DESC",
+        vec![s()],
+    )
+    .await?
+    .into_iter()
+    .map(|r| -> AppResult<Value> {
+        Ok(json!({
+            "kind": r.try_get::<String>("", "kind")?,
+            "hits": r.try_get::<i64>("", "n")?,
+            "ips": r.try_get::<i64>("", "ips")?,
+        }))
+    })
+    .collect::<AppResult<_>>()?;
+
+    let daily: Vec<Value> = rows(
+        db,
+        &format!(
+            "SELECT {} AS d, CAST(SUM(hits) AS SIGNED) AS n
+             FROM security_events WHERE last_at >= ? GROUP BY d ORDER BY d",
+            local_date_of(db, "last_at")
+        ),
+        vec![tz.into(), s()],
+    )
+    .await?
+    .into_iter()
+    .map(|r| -> AppResult<Value> {
+        Ok(json!({ "date": r.try_get::<NaiveDate>("", "d")?.to_string(), "hits": r.try_get::<i64>("", "n")? }))
+    })
+    .collect::<AppResult<_>>()?;
+
+    // IP ごと（上位20件）。種類は IP × 種類で読んでまとめる（GROUP_CONCAT は DB ごとに書き方が違うため）
+    struct IpRow {
+        hits: i64,
+        kinds: Vec<String>,
+        last: NaiveDateTime,
+    }
+    let mut per_ip: HashMap<String, IpRow> = HashMap::new();
+    for r in rows(
+        db,
+        "SELECT ip, kind, CAST(SUM(hits) AS SIGNED) AS n, MAX(last_at) AS last_at
+         FROM security_events WHERE last_at >= ? GROUP BY ip, kind",
+        vec![s()],
+    )
+    .await?
+    {
+        let ip: String = r.try_get("", "ip")?;
+        let kind: String = r.try_get("", "kind")?;
+        let n: i64 = r.try_get("", "n")?;
+        let last: NaiveDateTime = r.try_get("", "last_at")?;
+        let e = per_ip.entry(ip).or_insert(IpRow { hits: 0, kinds: Vec::new(), last });
+        e.hits += n;
+        e.kinds.push(kind);
+        e.last = e.last.max(last);
+    }
+    let mut top: Vec<(String, IpRow)> = per_ip.into_iter().collect();
+    top.sort_by(|a, b| b.1.hits.cmp(&a.1.hits).then_with(|| b.1.last.cmp(&a.1.last)));
+    top.truncate(20);
+
+    // 同じ期間のログインの失敗・成功を IP で突き合わせる（スキャンした IP がログインを試した・成功した）
+    let mut logins: HashMap<String, (i64, i64)> = HashMap::new();
+    if !top.is_empty() {
+        for r in rows(
+            db,
+            "SELECT ip, success, COUNT(*) AS n FROM login_attempts
+             WHERE ip IS NOT NULL AND created_at >= ? GROUP BY ip, success",
+            vec![s()],
+        )
+        .await?
+        {
+            let ip: String = r.try_get("", "ip")?;
+            let ok: bool = r.try_get("", "success")?;
+            let n: i64 = r.try_get("", "n")?;
+            let e = logins.entry(ip).or_default();
+            if ok {
+                e.1 += n;
+            } else {
+                e.0 += n;
+            }
+        }
+    }
+    let top_ips: Vec<Value> = top
+        .into_iter()
+        .map(|(ip, mut r)| {
+            r.kinds.sort();
+            let (fail, ok) = logins.get(&ip).copied().unwrap_or((0, 0));
+            json!({
+                "ip": ip,
+                "hits": r.hits,
+                "kinds": r.kinds,
+                "last_at": r.last.and_utc(),
+                "login_failures": fail,
+                "login_successes": ok,
+            })
+        })
+        .collect();
+
+    let top_paths: Vec<Value> = rows(
+        db,
+        "SELECT sample_path, CAST(SUM(hits) AS SIGNED) AS n FROM security_events
+         WHERE last_at >= ? GROUP BY sample_path ORDER BY n DESC LIMIT 15",
+        vec![s()],
+    )
+    .await?
+    .into_iter()
+    .map(|r| -> AppResult<Value> {
+        Ok(json!({ "path": r.try_get::<String>("", "sample_path")?, "hits": r.try_get::<i64>("", "n")? }))
+    })
+    .collect::<AppResult<_>>()?;
+
+    let recent: Vec<Value> = rows(
+        db,
+        "SELECT ip, kind, sample_path, user_agent, status, hits, first_at, last_at FROM security_events
+         WHERE last_at >= ? ORDER BY last_at DESC, id DESC LIMIT 50",
+        vec![s()],
+    )
+    .await?
+    .into_iter()
+    .map(|r| -> AppResult<Value> {
+        let status: i32 = r.try_get("", "status")?;
+        Ok(json!({
+            "ip": r.try_get::<String>("", "ip")?,
+            "kind": r.try_get::<String>("", "kind")?,
+            "path": r.try_get::<String>("", "sample_path")?,
+            "user_agent": r.try_get::<Option<String>>("", "user_agent")?,
+            "status": status,
+            "unexpected": !matches!(status, 400 | 404),
+            "hits": r.try_get::<i32>("", "hits")?,
+            "first_at": r.try_get::<NaiveDateTime>("", "first_at")?.and_utc(),
+            "last_at": r.try_get::<NaiveDateTime>("", "last_at")?.and_utc(),
+        }))
+    })
+    .collect::<AppResult<_>>()?;
+
+    Ok(Json(json!({
+        "start_date": start_date.to_string(),
+        "end_date": end_date.to_string(),
+        "total_hits": total_hits,
+        "unique_ips": unique_ips,
+        "unexpected": unexpected,
+        "by_kind": by_kind,
+        "daily": daily,
+        "top_ips": top_ips,
+        "top_paths": top_paths,
+        "recent": recent,
     })))
 }
 

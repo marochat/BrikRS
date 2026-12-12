@@ -4,13 +4,14 @@ import AccessPanel from './admin/AccessPanel'
 import CommentsPanel from './admin/CommentsPanel'
 import GroupsPanel from './admin/GroupsPanel'
 import LoginMonitorPanel from './admin/LoginMonitorPanel'
+import SecurityPanel from './admin/SecurityPanel'
 import SitePanel from './admin/SitePanel'
 import UsersAdmin from './UsersAdmin'
 
 // めったに開かないので、開いたときに読み込む
 const OAuthClientsPanel = lazy(() => import('./admin/OAuthClientsPanel'))
 
-type Tab = 'users' | 'groups' | 'site' | 'comments' | 'access' | 'logins' | 'oauth'
+type Tab = 'users' | 'groups' | 'site' | 'comments' | 'access' | 'logins' | 'security' | 'oauth'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'users', label: 'ユーザー' },
@@ -19,11 +20,12 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'comments', label: 'コメント' },
   { id: 'access', label: 'アクセス解析' },
   { id: 'logins', label: 'ログイン監視' },
+  { id: 'security', label: '不審なアクセス' },
   { id: 'oauth', label: 'OAuth' },
 ]
 const PERIODS = [7, 30, 90] as const
 
-/** 管理者の画面：ユーザー管理、グループ管理、サイトの設定、ゲストコメントの承認、アクセス解析、ログイン監視、OAuth クライアント */
+/** 管理者の画面：ユーザー管理、グループ管理、サイトの設定、ゲストコメントの承認、アクセス解析、ログイン監視、不審なアクセス、OAuth クライアント */
 export default function AdminPage() {
   const { pendingComments, pendingSignups, refreshPendingComments } = useApp()
   const [tab, setTab] = useState<Tab>(() => (TABS.some((t) => `#${t.id}` === location.hash) ? (location.hash.slice(1) as Tab) : 'users'))
@@ -60,7 +62,7 @@ export default function AdminPage() {
             </li>
           ))}
         </ul>
-        {(tab === 'access' || tab === 'logins') && (
+        {(tab === 'access' || tab === 'logins' || tab === 'security') && (
           <div className="btn-group btn-group-sm mb-1" role="group" aria-label="期間">
             {PERIODS.map((d) => (
               <button
@@ -81,6 +83,7 @@ export default function AdminPage() {
       {tab === 'comments' && <CommentsPanel onChanged={refreshPendingComments} />}
       {tab === 'access' && <AccessPanel days={days} />}
       {tab === 'logins' && <LoginMonitorPanel days={days} />}
+      {tab === 'security' && <SecurityPanel days={days} />}
       {tab === 'oauth' && (
         <Suspense fallback={<div className="loading">読み込み中…</div>}>
           <OAuthClientsPanel />
