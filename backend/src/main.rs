@@ -132,6 +132,8 @@ const USAGE: &str = "\
   brikrs db copy [--from <接続先>] --to <接続先>
                                                 DB の中身を別の DB へ写す（MariaDB ⇔ SQLite。--from を省くと DATABASE_URL）。
                                                     写し先は空でなければ断る。写すあいだはサーバーを止めておく
+  brikrs security <export|replay> ...            不審なアクセスの記録のパスを書き出し、手元のサーバーに送り直して確かめる
+                                                    （詳しくは brikrs security）
   brikrs mail-test                              承認待ちコメントの通知の宛先（COMMENT_NOTIFY_TO）へ試しのメールを送る
   brikrs healthcheck                            起動中のサーバーに問い合わせる（コンテナのヘルスチェック用）
   brikrs --version                              バージョンを表示";
@@ -192,6 +194,15 @@ async fn main() -> anyhow::Result<()> {
         }
         Some("backup") => backup_cmd(args.get(1).context(USAGE)?).await,
         Some("db") => dbcopy::cmd(&args[1..]).await,
+        Some("security") => match args.get(1).map(String::as_str) {
+            Some("export") => security::export(&connect().await?, &args[2..]).await,
+            // 手元のサーバーに送るだけなので、DB にはつながない
+            Some("replay") => security::replay(&args[2..]).await,
+            _ => {
+                println!("{}", security::USAGE);
+                Ok(())
+            }
+        },
         Some("mail-test") => mail_test().await,
         Some("healthcheck") => healthcheck().await,
         Some("--version" | "-V" | "version") => {

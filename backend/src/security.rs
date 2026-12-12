@@ -1,12 +1,16 @@
-//! 不審なアクセスの検出と記録（ROADMAP 段階9-1・9-2・9-4）。
+//! 不審なアクセスの検出と記録（ROADMAP 段階9-1・9-2・9-4・9-5）。
 //!
 //! - パスの判定は、どの経路にも当たらずに fallback へ来たリクエストだけ（API・/p/・静的ファイルなど普段の経路には手を加えない）
 //! - 判定は固定のリストとの文字列の比較だけ（正規表現・本文の検査・外部への照会はしない）
 //! - 当たったものは index.html ではなく 404 を返す
 //! - 記録は middleware（[`observe`]）がまとめて行う。見るのは応答の状態コードと、応答に付いた印（[`Flag`]）だけ
 //!   - fallback の判定や、すでにある失敗（トークンの当て推量・CSRF など）は、応答に [`Flag`] を付けるだけ（IP を知らなくてよい）
+//!   - 普通の経路に来た要求も、パスに `.`・`%` などがあるかクエリがあるときだけ、さかのぼり・攻撃らしい値を判定する（9-5）
+//!   - 5xx は `server_error`、BrikRS 固有の入口（/api/v1/・/mcp・/oauth/ など）への 4xx は `targeted`（9-5）
 //!   - 印の無い 401・403・404・405 は IP ごとに数え、5分に [`BURST_THRESHOLD`] 回を超えたら `4xx_burst` として記録する
+//!   - GET・HEAD で応答（ヘッダー）までに時間がかかったものは `slow`（9-5。`SECURITY_SLOW_MS`、既定 1000）
 //!   - それ以外の応答（ほとんどすべて）では何もしない
+//! - `brikrs security export`・`replay`：記録のパスを書き出し、手元のサーバーに送り直して、断るかを確かめる（9-5）
 //! - 記録はメモリの表で「IP × 種類」ごとに数える
 //! - DB へはリクエストごとに書かない。予約投稿の確認（scheduled.rs、1分ごと）に相乗りして、まとめて書く
 //! - ブロックはしない（記録だけ）。止めるのはリバースプロキシ（limit_req・fail2ban）の役目
@@ -70,6 +74,12 @@ pub enum Kind {
     CrossSite,
     /// CAPTCHA・フォーム用トークンの不正（答えの違い・偽のトークン・早すぎる送信）
     Captcha,
+    /// 5xx を返した（想定していない入力で落ちる所は、悪用の入り口になりうる）
+    ServerError,
+    /// BrikRS 固有の入口（/api/v1/・/mcp・/oauth/・/auth/parent/・/.well-known/oauth）への 4xx（401・429 を除く）
+    Targeted,
+    /// GET・HEAD で応答までに時間がかかった（少ない回数で負荷をかけられる所）
+    Slow,
 }
 
 impl Kind {
@@ -84,13 +94,32 @@ impl Kind {
             Kind::Csrf => "csrf",
             Kind::CrossSite => "cross_site",
             Kind::Captcha => "captcha",
+            Kind::ServerError => "server_error",
+            Kind::Targeted => "targeted",
+            Kind::Slow => "slow",
         }
+    }
+
+    /// パスの判定で見つけたもの（export・replay の行の種類）
+    fn probe_from_str(s: &str) -> Option<Kind> {
+        [Kind::Scan, Kind::Traversal, Kind::Injection].into_iter().find(|k| k.as_str() == s)
     }
 
     /// パスの判定で見つけたもの（必ず断るので、404・400 以外を返していたら BrikRS 側の問題を疑う）
     pub fn is_probe(self) -> bool {
         matches!(self, Kind::Scan | Kind::Traversal | Kind::Injection)
     }
+}
+
+/// BrikRS 側の問題を疑う応答か（管理画面の「想定外の応答」。monitor.rs の SQL と同じ条件）。
+/// - 5xx（`server_error`、またはパスの判定で見つけたものに 5xx）
+/// - よく狙われるパス・さかのぼりに 2xx・3xx を返した（断るはずのもの）
+///
+/// 攻撃らしい値（injection）の 2xx は含めない。検索のように任意の文字を受け付けて 200 を返す API があるため
+pub fn is_unexpected(kind: Kind, status: u16) -> bool {
+    kind == Kind::ServerError
+        || (kind.is_probe() && status >= 500)
+        || (matches!(kind, Kind::Scan | Kind::Traversal) && status < 400)
 }
 
 /// 応答に付ける「不審なアクセスとして数える」印。[`observe`] が見て記録する
@@ -131,19 +160,11 @@ const INJECTION: &[&str] = &[
 /// fallback に来たパスとクエリを判定する。当たらなければ None
 pub fn classify(path: &str, query: Option<&str>) -> Option<Kind> {
     let path = path.to_ascii_lowercase();
-    let query = query.map(|q| q.chars().take(QUERY_SCAN_CHARS).collect::<String>().to_ascii_lowercase());
-    let query = query.as_deref().unwrap_or("");
-
+    let query = lower_query(query);
+    if let Some(k) = attack(&path, &query, true) {
+        return Some(k);
+    }
     let segments = || path.split('/').filter(|s| !s.is_empty());
-    if segments().any(|s| s == "..")
-        || TRAVERSAL_PATH.iter().any(|k| path.contains(k))
-        || TRAVERSAL_QUERY.iter().any(|k| query.contains(k))
-    {
-        return Some(Kind::Traversal);
-    }
-    if INJECTION.iter().any(|k| path.contains(k) || query.contains(k)) {
-        return Some(Kind::Injection);
-    }
     let scan_segment = |s: &str| {
         // 隠しファイル（/.env・/.git/・/.aws/ など）。/.well-known/ は標準の置き場所なので数えない
         (s.starts_with('.') && s != ".well-known")
@@ -160,6 +181,42 @@ pub fn classify(path: &str, query: Option<&str>) -> Option<Kind> {
     None
 }
 
+fn lower_query(query: Option<&str>) -> String {
+    query.map(|q| q.chars().take(QUERY_SCAN_CHARS).collect::<String>().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// さかのぼり・攻撃らしい値（path・query は小文字）。query_traversal はクエリの中のさかのぼりも見るか
+fn attack(path: &str, query: &str, query_traversal: bool) -> Option<Kind> {
+    if path.split('/').any(|s| s == "..")
+        || TRAVERSAL_PATH.iter().any(|k| path.contains(k))
+        || (query_traversal && TRAVERSAL_QUERY.iter().any(|k| query.contains(k)))
+    {
+        return Some(Kind::Traversal);
+    }
+    if INJECTION.iter().any(|k| path.contains(k) || query.contains(k)) {
+        return Some(Kind::Injection);
+    }
+    None
+}
+
+/// 普通の経路に来た要求の判定（9-5）。さかのぼりはパスだけを見る
+/// （クエリの `../` は、その経路が使わなければ無視されて 200 になるので、想定外の応答と見分けられない）
+pub fn classify_route(path: &str, query: Option<&str>) -> Option<Kind> {
+    attack(&path.to_ascii_lowercase(), &lower_query(query), false)
+}
+
+/// 判定する値打ちがあるか（文字を探すだけで、文字列を作らない）。普段の `/api/pages/12` などはここで終わる
+fn worth_checking(uri: &Uri) -> bool {
+    uri.query().is_some() || uri.path().bytes().any(|b| matches!(b, b'.' | b'%' | b'\\' | b'$' | b'<'))
+}
+
+/// BrikRS 固有の入口（調べてから来ていると考えられる所）
+fn brikrs_specific(path: &str) -> bool {
+    ["/api/v1/", "/mcp", "/oauth/", "/auth/parent/", "/.well-known/oauth"]
+        .iter()
+        .any(|p| path.starts_with(p))
+}
+
 /// 画面の経路ではないパス（`.` を含む）。ファイルが無かったものなので 404 にする
 fn looks_like_file(path: &str) -> bool {
     path.contains('.')
@@ -174,11 +231,6 @@ struct Entry {
     sample: String,
     user_agent: Option<String>,
     status: u16,
-}
-
-/// 想定どおりの応答（断った）。これ以外を返したものは、BrikRS 側の問題を疑う手がかり（段階9-5）
-fn expected_status(s: u16) -> bool {
-    matches!(s, 400 | 404)
 }
 
 #[derive(Default)]
@@ -220,8 +272,8 @@ impl Recorder {
         if let Some(e) = map.get_mut(&(ip.to_string(), kind)) {
             e.hits = e.hits.saturating_add(n);
             e.last = now;
-            // パスの判定で見つけたもので、想定外の応答を返したものがあれば、そちらを例として残す
-            if kind.is_probe() && !expected_status(status) && expected_status(e.status) {
+            // 想定外の応答を返したものがあれば、そちらを例として残す
+            if is_unexpected(kind, status) && !is_unexpected(kind, e.status) {
                 e.status = status;
                 e.sample = clean(sample, 255);
             }
@@ -353,10 +405,46 @@ fn bursts() -> &'static Bursts {
 
 // ---------- middleware ----------
 
-/// すべての要求の外側で、応答の状態コードと印だけを見る。
-/// 要求の前に取っておくのは、URI と3つのヘッダーの値（どれも参照の数を増やすだけの複製）
+#[derive(Debug, PartialEq)]
+enum Action {
+    Record(Kind),
+    /// 印の無い 4xx として数える
+    Burst,
+    Nothing,
+}
+
+/// 応答をどう記録するか（遅い応答は別に見る）。順に、印・パスの判定・5xx・固有の入口・4xx の連続
+fn decide(flagged: Option<Kind>, probe: Option<Kind>, status: u16, path: &str) -> Action {
+    if let Some(k) = flagged.or(probe) {
+        return Action::Record(k);
+    }
+    if status >= 500 {
+        return Action::Record(Kind::ServerError);
+    }
+    // 401 は期限の切れたトークン（OAuth のクライアントは1時間ごとに受ける）、429 は回数制限なので数えない
+    if (400..500).contains(&status) && status != 401 && status != 429 && brikrs_specific(path) {
+        return Action::Record(Kind::Targeted);
+    }
+    if BURST_STATUSES.contains(&status) {
+        return Action::Burst;
+    }
+    Action::Nothing
+}
+
+/// 遅い応答の境目（SECURITY_SLOW_MS、既定 1000ミリ秒）
+fn slow_threshold() -> Duration {
+    static T: OnceLock<Duration> = OnceLock::new();
+    *T.get_or_init(|| {
+        Duration::from_millis(std::env::var("SECURITY_SLOW_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000))
+    })
+}
+
+/// すべての要求の外側で、応答の状態コード・印・かかった時間を見る。
+/// 要求の前に取っておくのは、URI と3つのヘッダーの値（どれも参照の数を増やすだけの複製）と時刻
 pub async fn observe(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let started = Instant::now();
     let addr = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let is_get = matches!(*req.method(), Method::GET | Method::HEAD);
     let uri = req.uri().clone();
     // Body は Sync でないので、要求への参照を await の向こうへ持ち越さない（値だけを取り出しておく）
     let (ua, real_ip, forwarded) = {
@@ -366,9 +454,15 @@ pub async fn observe(State(st): State<AppState>, req: Request, next: Next) -> Re
 
     let res = next.run(req).await;
 
+    let slow = is_get && started.elapsed() > slow_threshold();
     let status = res.status().as_u16();
     let flagged = res.extensions().get::<Flag>().map(|f| f.0);
-    if flagged.is_none() && !BURST_STATUSES.contains(&status) {
+    let probe = match flagged {
+        None if worth_checking(&uri) => classify_route(uri.path(), uri.query()),
+        _ => None,
+    };
+    let action = decide(flagged, probe, status, uri.path());
+    if action == Action::Nothing && !slow {
         return res;
     }
     let Some(addr) = addr else { return res };
@@ -383,15 +477,174 @@ pub async fn observe(State(st): State<AppState>, req: Request, next: Next) -> Re
     let ua = ua.as_ref().and_then(|v| v.to_str().ok());
     let sample = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
     let now = Utc::now();
-    match flagged {
-        Some(kind) => recorder().hit(&ip, kind, sample, ua, status, now),
-        // 印の付いたものは 4xx の数に入れない（同じ要求を2つの種類で数えないように）
-        None => match bursts().hit(&ip) {
+    match action {
+        Action::Record(kind) => recorder().hit(&ip, kind, sample, ua, status, now),
+        // 記録したものは 4xx の数に入れない（同じ要求を2つの種類で数えないように）
+        Action::Burst => match bursts().hit(&ip) {
             0 => {}
             n => recorder().add(&ip, Kind::Burst4xx, sample, ua, status, n, now),
         },
+        Action::Nothing => {}
+    }
+    if slow {
+        recorder().hit(&ip, Kind::Slow, sample, ua, status, now);
     }
     res
+}
+
+// ---------- 送り直しのテスト（brikrs security） ----------
+
+pub const USAGE: &str = "\
+使い方:
+  brikrs security export [--days <日数>]        記録に残った不審なパス（よく狙われるパス・さかのぼり・攻撃らしい値）を
+                                                「種類<タブ>パス」の1行ずつ書き出す（同じものは1つ。--days で最近の分だけ）
+  brikrs security replay <URL> [<ファイル>]      書き出したパスを、手元で動かしているサーバーに GET で送り直し、
+                                                想定外の応答が無いかを確かめる。ファイルを省くと標準入力から読む。
+                                                送り先は http の localhost・127.0.0.1・[::1] だけ（本番には送らない）。
+                                                パスは正規化せずにそのまま送る。想定外は管理画面と同じ：5xx と、
+                                                よく狙われるパス・さかのぼりへの 2xx・3xx（種類の無い行は、4xx 以外すべて）。
+                                                1つでもあれば失敗で終わる";
+
+const PROBE_KINDS: [&str; 3] = ["scan", "traversal", "injection"];
+
+/// 記録に残った不審なパスを書き出す
+pub async fn export(db: &impl ConnectionTrait, args: &[String]) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder, QuerySelect};
+    let days = match args {
+        [] => None,
+        [flag, n] if flag == "--days" => Some(n.parse::<i64>().ok().filter(|n| *n > 0).context("--days には日数を指定します")?),
+        _ => anyhow::bail!("{USAGE}"),
+    };
+    let mut q = security_event::Entity::find()
+        .select_only()
+        .column(security_event::Column::SamplePath)
+        .column(security_event::Column::Kind)
+        .distinct()
+        .filter(security_event::Column::Kind.is_in(PROBE_KINDS))
+        .order_by_asc(security_event::Column::SamplePath);
+    if let Some(d) = days {
+        q = q.filter(security_event::Column::LastAt.gte(Utc::now() - chrono::Duration::days(d)));
+    }
+    let rows: Vec<(String, String)> = q.into_tuple().all(db).await?;
+    let mut out = std::io::stdout().lock();
+    for (p, kind) in rows {
+        use std::io::Write;
+        if let Err(e) = writeln!(out, "{kind}\t{p}") {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                break;
+            }
+            return Err(e.into());
+        }
+    }
+    Ok(())
+}
+
+/// 送り先（loopback だけ）。（接続先, Host ヘッダー, パスの前に付ける部分）
+fn replay_target(base: &str) -> anyhow::Result<(SocketAddr, String, String)> {
+    use std::net::{IpAddr, Ipv4Addr};
+    let u = url::Url::parse(base).map_err(|e| anyhow::anyhow!("URL を読めません（{base}）: {e}"))?;
+    if u.scheme() != "http" {
+        anyhow::bail!("送り先は http:// の手元のサーバーだけです（{base}）");
+    }
+    let ip = match u.host() {
+        Some(url::Host::Domain(d)) if d.eq_ignore_ascii_case("localhost") => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        Some(url::Host::Ipv4(ip)) if ip.is_loopback() => IpAddr::V4(ip),
+        Some(url::Host::Ipv6(ip)) if ip.is_loopback() => IpAddr::V6(ip),
+        _ => anyhow::bail!("送り先は localhost・127.0.0.1・[::1] だけです（本番のサーバーには送らない）: {base}"),
+    };
+    let port = u.port_or_known_default().unwrap_or(80);
+    let host = format!("{}:{port}", u.host_str().unwrap_or("localhost"));
+    Ok((SocketAddr::new(ip, port), host, u.path().trim_end_matches('/').to_string()))
+}
+
+/// 1つ送って状態コードを返す（パスはそのまま。URL のライブラリを通すと `..` などが正規化されるので、HTTP/1.1 を直接書く）
+async fn replay_one(addr: SocketAddr, host: &str, target: &str) -> anyhow::Result<u16> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let io = async {
+        let mut stream = tokio::net::TcpStream::connect(addr).await?;
+        let req = format!(
+            "GET {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: brikrs-security-replay\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await?;
+        let mut buf = [0u8; 32];
+        let mut n = 0;
+        while n < 12 {
+            match stream.read(&mut buf[n..]).await? {
+                0 => break,
+                m => n += m,
+            }
+        }
+        anyhow::Ok(buf[..n].to_vec())
+    };
+    let head = tokio::time::timeout(Duration::from_secs(10), io).await.map_err(|_| anyhow::anyhow!("時間切れ"))??;
+    // "HTTP/1.1 404 ..."
+    std::str::from_utf8(&head)
+        .ok()
+        .filter(|s| s.starts_with("HTTP/1."))
+        .and_then(|s| s.get(9..12))
+        .and_then(|c| c.parse().ok())
+        .ok_or_else(|| anyhow::anyhow!("応答を読めません"))
+}
+
+/// 送れる形のパスか（`/` で始まり、空白・制御文字が無い）
+fn replayable(line: &str) -> bool {
+    line.starts_with('/') && !line.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// 書き出したパスを手元のサーバーに送り直す
+pub async fn replay(args: &[String]) -> anyhow::Result<()> {
+    use std::io::Read;
+    let (base, file) = match args {
+        [base] => (base, None),
+        [base, file] => (base, Some(file)),
+        _ => anyhow::bail!("{USAGE}"),
+    };
+    let (addr, host, prefix) = replay_target(base)?;
+    let mut text = String::new();
+    match file {
+        Some(f) => text = std::fs::read_to_string(f).map_err(|e| anyhow::anyhow!("{f} を読めません: {e}"))?,
+        None => {
+            std::io::stdin().read_to_string(&mut text)?;
+        }
+    }
+    let (mut refused, mut unexpected, mut failed, mut skipped) = (0, 0, 0, 0);
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        // 「種類<タブ>パス」か、パスだけ（種類が無ければ、4xx 以外をすべて想定外とする）
+        let (kind, line) = match line.split_once('\t') {
+            Some((k, p)) => match Kind::probe_from_str(k) {
+                Some(k) => (k, p),
+                None => {
+                    skipped += 1;
+                    continue;
+                }
+            },
+            None => (Kind::Scan, line),
+        };
+        if !replayable(line) {
+            skipped += 1;
+            continue;
+        }
+        match replay_one(addr, &host, &format!("{prefix}{line}")).await {
+            Ok(st) if !is_unexpected(kind, st) => {
+                refused += 1;
+                println!("  {st} {line}");
+            }
+            Ok(st) => {
+                unexpected += 1;
+                println!("⚠ {st} {line}");
+            }
+            Err(e) => {
+                failed += 1;
+                println!("✗ {line}（{e}）");
+            }
+        }
+    }
+    println!("想定どおり {refused}・想定外 {unexpected}・送れなかった {failed}・読めずに飛ばした {skipped}");
+    if unexpected > 0 || failed > 0 {
+        anyhow::bail!("断らなかったもの・送れなかったものがあります");
+    }
+    Ok(())
 }
 
 // ---------- fallback ----------
@@ -590,6 +843,78 @@ mod tests {
             assert_eq!(b.hit("192.0.2.1"), 0);
         }
         assert_eq!(b.0.lock().unwrap().len(), MAX_BURST_ENTRIES);
+    }
+
+    #[test]
+    fn unexpected_responses() {
+        assert!(is_unexpected(Kind::ServerError, 500));
+        assert!(is_unexpected(Kind::Injection, 502));
+        assert!(is_unexpected(Kind::Scan, 200));
+        assert!(is_unexpected(Kind::Traversal, 302));
+        assert!(!is_unexpected(Kind::Scan, 404));
+        assert!(!is_unexpected(Kind::Traversal, 400));
+        // 検索などは任意の文字に 200 を返す
+        assert!(!is_unexpected(Kind::Injection, 200));
+        assert!(!is_unexpected(Kind::Csrf, 403));
+        assert!(!is_unexpected(Kind::Slow, 200));
+    }
+
+    #[test]
+    fn decisions() {
+        use Action::*;
+        assert_eq!(decide(Some(Kind::Csrf), None, 403, "/api/pages"), Record(Kind::Csrf));
+        assert_eq!(decide(None, Some(Kind::Injection), 200, "/api/search"), Record(Kind::Injection));
+        assert_eq!(decide(None, None, 500, "/api/pages/1"), Record(Kind::ServerError));
+        assert_eq!(decide(None, None, 503, "/api/v1/pages"), Record(Kind::ServerError));
+        for p in ["/api/v1/pages/9", "/mcp", "/oauth/token", "/auth/parent/login", "/.well-known/oauth-authorization-server"] {
+            assert_eq!(decide(None, None, 404, p), Record(Kind::Targeted), "{p}");
+            assert_eq!(decide(None, None, 400, p), Record(Kind::Targeted), "{p}");
+        }
+        // 期限切れのトークン・回数制限は数えない
+        assert_eq!(decide(None, None, 401, "/api/v1/pages"), Burst);
+        assert_eq!(decide(None, None, 429, "/api/v1/pages"), Nothing);
+        assert_eq!(decide(None, None, 404, "/api/pages/9"), Burst);
+        assert_eq!(decide(None, None, 200, "/api/v1/pages"), Nothing);
+        assert_eq!(decide(None, None, 302, "/"), Nothing);
+    }
+
+    #[test]
+    fn routes_check_path_traversal_and_injection_only() {
+        assert_eq!(classify_route("/uploads/..%2f..%2fetc%2fpasswd", None), Some(Kind::Traversal));
+        assert_eq!(classify_route("/api/search", Some("q=%24%7Bjndi%3Aldap")), Some(Kind::Injection));
+        // クエリのさかのぼりは、普通の経路では見ない（無視されて 200 になるだけ）
+        assert_eq!(classify_route("/p/1", Some("file=../../etc/passwd")), None);
+        // よく狙われるパスは fallback だけ
+        assert_eq!(classify_route("/api/x.php", None), None);
+        assert_eq!(classify_route("/api/search", Some("q=%E6%A4%9C%E7%B4%A2")), None);
+    }
+
+    #[test]
+    fn cheap_prefilter() {
+        let u = |s: &str| s.parse::<Uri>().unwrap();
+        assert!(!worth_checking(&u("/api/pages/12")));
+        assert!(!worth_checking(&u("/p/12")));
+        assert!(worth_checking(&u("/api/search?q=x")));
+        assert!(worth_checking(&u("/uploads/..%2fx")));
+        assert!(worth_checking(&u("/assets/a.js")));
+    }
+
+    #[test]
+    fn replay_only_to_loopback() {
+        let (addr, host, prefix) = replay_target("http://127.0.0.1:8080").unwrap();
+        assert_eq!((addr.to_string(), host.as_str(), prefix.as_str()), ("127.0.0.1:8080".into(), "127.0.0.1:8080", ""));
+        let (addr, host, _) = replay_target("http://localhost:5173/").unwrap();
+        assert_eq!((addr.to_string(), host.as_str()), ("127.0.0.1:5173".into(), "localhost:5173"));
+        let (addr, _, prefix) = replay_target("http://[::1]:8080/wiki").unwrap();
+        assert_eq!((addr.to_string(), prefix.as_str()), ("[::1]:8080".into(), "/wiki"));
+        for bad in ["https://127.0.0.1", "http://example.com", "http://192.168.1.2:8080", "http://10.0.0.1", "ftp://localhost"] {
+            assert!(replay_target(bad).is_err(), "{bad}");
+        }
+        assert!(replayable("/.env"));
+        assert!(replayable("/login?next=%24%7Bjndi"));
+        assert!(!replayable("/a b"));
+        assert!(!replayable("http://x/"));
+        assert!(!replayable("/a\r\nHost: x"));
     }
 
     #[test]

@@ -519,9 +519,12 @@ pub async fn login_summary(
 
 // ---------- 不審なアクセス（ROADMAP 段階9-3） ----------
 
-/// パスの判定で見つけたもの（必ず断る）に、404・400 以外を返した記録。BrikRS 側の問題を疑う手がかり（段階9-5）。
-/// 4xx の連続・トークンの当て推量・CSRF などは、401・403 などを返すのが正常なので含めない
-const UNEXPECTED_SQL: &str = "kind IN ('scan', 'traversal', 'injection') AND status NOT IN (400, 404)";
+/// BrikRS 側の問題を疑う記録（段階9-5）。security::is_unexpected と同じ条件：
+/// 5xx、パスの判定で見つけたものに 5xx、よく狙われるパス・さかのぼりに 2xx・3xx。
+/// 攻撃らしい値の 2xx（検索など）、4xx の連続・CSRF などの 401・403 は含めない
+const UNEXPECTED_SQL: &str = "(kind = 'server_error'
+     OR (kind IN ('scan', 'traversal', 'injection') AND status >= 500)
+     OR (kind IN ('scan', 'traversal') AND status < 400))";
 
 /// 不審なアクセス（security.rs がまとめて書いた security_events）の集計。
 /// パス・User-Agent は送ってきた人が自由に書ける値なので、画面ではテキストとしてだけ出す
@@ -680,9 +683,12 @@ pub async fn security_summary(
         let status: i32 = r.try_get("", "status")?;
         let kind: String = r.try_get("", "kind")?;
         let probe = matches!(kind.as_str(), "scan" | "traversal" | "injection");
+        let unexpected = kind == "server_error"
+            || (probe && status >= 500)
+            || (matches!(kind.as_str(), "scan" | "traversal") && status < 400);
         Ok(json!({
             "ip": r.try_get::<String>("", "ip")?,
-            "unexpected": probe && !matches!(status, 400 | 404),
+            "unexpected": unexpected,
             "kind": kind,
             "path": r.try_get::<String>("", "sample_path")?,
             "user_agent": r.try_get::<Option<String>>("", "user_agent")?,

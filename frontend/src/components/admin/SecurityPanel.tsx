@@ -13,6 +13,9 @@ const KIND_LABEL: Record<string, string> = {
   csrf: 'CSRF トークンの不一致',
   cross_site: '他のサイトからの送信',
   captcha: 'CAPTCHA の不正',
+  server_error: 'サーバーエラー（5xx）',
+  targeted: 'BrikRS を狙った探り',
+  slow: '遅い応答',
 }
 
 const kindLabel = (k: string) => KIND_LABEL[k] ?? k
@@ -50,14 +53,15 @@ export default function SecurityPanel({ days }: { days: number }) {
         <StatTile
           label="想定外の応答"
           value={data.unexpected}
-          note="よく狙われるパス・さかのぼり・攻撃らしい値に、404・400 以外を返した記録（0 が正常）"
+          note="5xx を返した記録と、よく狙われるパス・さかのぼりに 2xx・3xx を返した記録（0 が正常）"
         />
       </div>
 
       {data.unexpected > 0 && (
         <p className="m-0">
           <span className="badge badge-critical">⚠ 想定外の応答</span>{' '}
-          不審なリクエストに 404・400 以外を返した記録があります。BrikRS 側の問題かもしれないので、下の「最近の記録」で確認してください。
+          5xx を返した記録か、断るはずのリクエストを通した記録があります。BrikRS 側の問題かもしれないので、下の「最近の記録」で確認してください。
+          手元のサーバーで確かめるには <code>brikrs security export</code> と <code>brikrs security replay</code> が使えます。
         </p>
       )}
 
@@ -203,7 +207,8 @@ export default function SecurityPanel({ days }: { days: number }) {
       <p className="muted small m-0">
         どのページにも当たらないリクエストのうち、よく狙われるパス（/.env・/wp-login.php・*.php など）・ディレクトリをさかのぼる手口・
         攻撃らしい値を含むもの（応答は 404）と、同じ IP からの 401・403・404・405 が5分に30回を超えたもの（4xx の連続）、
-        API トークン・OAuth クライアントの当て推量、CSRF トークンの不一致、他のサイトからの送信、CAPTCHA の不正を記録しています。
+        API トークン・OAuth クライアントの当て推量、CSRF トークンの不一致、他のサイトからの送信、CAPTCHA の不正、5xx の応答、
+        BrikRS 固有の入口（/api/v1/・/mcp・/oauth/ など）への 4xx、1秒を超えた GET を記録しています。
         自動では止めません（止めるのはリバースプロキシの役目）。同じ IP・種類は1分ごとに1行にまとめ、パスはその中の1つを例として残します。
         記録は一定期間（既定 180日）で自動的に削除されます。
       </p>

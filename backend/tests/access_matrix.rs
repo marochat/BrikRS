@@ -2233,6 +2233,7 @@ async fn run(db_url: String, tag: &str) {
     check_db_differences(&env, &w, &mut rep).await;
     check_security_events(&env, &w, &mut rep).await;
     check_security_flags(&env, &w, &mut rep).await;
+    check_security_probes(&env, &w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;
@@ -2584,6 +2585,74 @@ async fn check_security_flags(env: &Env, w: &World, rep: &mut Report) {
         .map(|r| r["kind"].as_str().unwrap().to_string())
         .collect();
     rep.eq("集計 最近の記録の想定外".into(), unexpected_kinds, HashSet::from(["scan".to_string()]));
+}
+
+/// 普通の経路への攻撃らしい要求・固有の入口・遅い応答と、記録を使った送り直し（ROADMAP 段階9-5）
+async fn check_security_probes(env: &Env, w: &World, rep: &mut Report) {
+    let db = Database::connect(env.app_db_url()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let before = security_totals(&db).await;
+    let guest = Client::new(&w.base);
+
+    // 普通の経路に来た攻撃らしい値：検索は 200（想定どおり）、アップロードのさかのぼりは断る
+    let (st, _) = guest.raw(Method::GET, "/api/search?q=%24%7Bjndi%3Aldap%3A%2F%2Fx%7D", None).await;
+    rep.eq("探り 検索の攻撃らしい値".into(), st, 200);
+    let (st, _) = guest.raw(Method::GET, "/uploads/..%2f..%2fetc%2fpasswd", None).await;
+    rep.eq("探り アップロードのさかのぼりは断る".into(), (400..500).contains(&st), true);
+    // BrikRS 固有の入口（OAuth が無効なので 404）
+    let (st, _) = guest.raw(Method::GET, "/.well-known/oauth-authorization-server", None).await;
+    rep.eq("探り OAuth のメタデータ".into(), st, 404);
+    let (st, _) = guest.raw(Method::POST, "/oauth/token", None).await;
+    rep.eq("探り /oauth/token".into(), (400..500).contains(&st) && st != 401 && st != 429, true);
+    // 遅い応答（境目を 0 にしたサーバーで、普通の GET を1つ）
+    let slow = env.serve_with(&[("SECURITY_SLOW_MS", "0")]).await;
+    let (st, _) = Client::new(&slow.base).get("/api/me").await;
+    rep.eq("探り 遅い応答の要求".into(), st, 200);
+
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let after = security_totals(&db).await;
+    let diff = |k: &str| after.get(k).copied().unwrap_or(0) - before.get(k).copied().unwrap_or(0);
+    rep.eq("記録 普通の経路の injection".into(), diff("injection"), 1);
+    rep.eq("記録 普通の経路の traversal".into(), diff("traversal"), 1);
+    rep.eq("記録 targeted".into(), diff("targeted"), 2);
+    rep.eq("記録 slow".into(), diff("slow") >= 1, true);
+    rep.eq("記録 4xx_burst に重ねない".into(), diff("4xx_burst"), 0);
+    // 検索の 200 は想定外にしない
+    let (_, v) = w.c(Role::Admin).get("/api/admin/security?days=7&tz=540").await;
+    let search = v["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "injection" && r["path"].as_str().unwrap_or("").starts_with("/api/search"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    rep.eq("集計 検索の攻撃らしい値は想定外にしない".into(), (search["status"].as_i64(), search["unexpected"].as_bool()), (Some(200), Some(false)));
+    rep.eq("集計 想定外の応答は増えない".into(), v["unexpected"].as_i64(), Some(1));
+
+    // 書き出し：種類<タブ>パス。パスの判定のものだけ。例は「IP × 種類」の1行ごとに1つ（同じ IP の /wp-login.php は /.env の行にまとまる）
+    let out = env.command(&["security", "export"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    rep.eq("export 成功".into(), out.status.success(), true);
+    for line in ["scan\t/.env", "traversal\t/uploads/..%2f..%2fetc%2fpasswd", "injection\t/api/search?q=%24%7Bjndi%3Aldap%3A%2F%2Fx%7D"] {
+        rep.eq(format!("export {line}"), text.lines().any(|l| l == line), true);
+    }
+    rep.eq("export にほかの種類は出ない".into(), text.lines().all(|l| l.starts_with("scan\t") || l.starts_with("traversal\t") || l.starts_with("injection\t")), true);
+
+    // 送り直し：書き出したものはすべて想定どおり（成功で終わる）
+    let file = env.work.join("probes.txt");
+    std::fs::write(&file, &text).unwrap();
+    let out = env.command(&["security", "replay", &w.base, file.to_str().unwrap()]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    rep.eq("replay 書き出したもの".into(), (out.status.success(), stdout.contains("想定外 0")), (true, true));
+    rep.eq("replay パスを正規化せずに送る".into(), stdout.lines().any(|l| l.ends_with(" /uploads/..%2f..%2fetc%2fpasswd") && !l.starts_with('⚠')), true);
+    // 画面の経路（200）を種類なしで送ると想定外で、失敗で終わる
+    std::fs::write(&file, "/.env\n/login\n").unwrap();
+    let out = env.command(&["security", "replay", &w.base, file.to_str().unwrap()]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    rep.eq("replay 想定外".into(), (out.status.success(), stdout.contains("⚠ 200 /login"), stdout.contains("  404 /.env")), (false, true, true));
+    // 送り先は手元だけ
+    let out = env.command(&["security", "replay", "http://example.com", file.to_str().unwrap()]).output().unwrap();
+    rep.eq("replay 手元以外は断る".into(), (out.status.success(), String::from_utf8_lossy(&out.stderr).contains("localhost")), (false, true));
 }
 
 async fn check_db_differences(env: &Env, w: &World, rep: &mut Report) {
