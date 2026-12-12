@@ -2231,6 +2231,7 @@ async fn run(db_url: String, tag: &str) {
     check_board_replies(&w, &mut rep).await;
     check_signup(&w, &mut rep).await;
     check_db_differences(&env, &w, &mut rep).await;
+    check_security_events(&env, &w, &mut rep).await;
 
     drop(srv);
     env.drop_db().await;
@@ -2374,6 +2375,79 @@ async fn check_signup(w: &World, rep: &mut Report) {
 }
 
 /// MariaDB と SQLite で動きが変わりうるところ（ROADMAP 段階8）。どちらの DB でも同じ結果になることを確かめる
+/// 不審なアクセスの検出と記録（ROADMAP 段階9-1・9-2）：fallback に来た不審なパスは 404 にして、1分ごと（テストでは1秒）にまとめて DB に書く
+async fn check_security_events(env: &Env, w: &World, rep: &mut Report) {
+    let db = Database::connect(env.app_db_url()).await.unwrap();
+    // 種類ごとの件数の合計（前のテストの分を引くため、先に数えておく）
+    let totals = || async {
+        let rows = db
+            .query_all_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT kind, hits, status, sample_path FROM security_events".to_string(),
+            ))
+            .await
+            .unwrap();
+        let mut t = std::collections::BTreeMap::<String, i64>::new();
+        let mut samples = Vec::new();
+        for r in rows {
+            let kind: String = r.try_get("", "kind").unwrap();
+            *t.entry(kind).or_default() += i64::from(r.try_get::<i32>("", "hits").unwrap());
+            samples.push((r.try_get::<String>("", "sample_path").unwrap(), r.try_get::<i32>("", "status").unwrap()));
+        }
+        (t, samples)
+    };
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let (before, _) = totals().await;
+
+    let guest = Client::new(&w.base);
+    let is_index = |body: &str| body.contains("<html");
+    // 不審なもの：404 で、index.html を返さない
+    for (method, path, kind) in [
+        (Method::GET, "/.env", "scan"),
+        (Method::GET, "/.git/config", "scan"),
+        (Method::GET, "/wp-login.php", "scan"),
+        (Method::GET, "/phpmyadmin/", "scan"),
+        (Method::POST, "/xmlrpc.php", "scan"),
+        (Method::GET, "/static/..%2f..%2fetc%2fpasswd", "traversal"),
+        (Method::GET, "/login?file=../../etc/passwd", "traversal"),
+        (Method::GET, "/login?next=%24%7Bjndi%3Aldap%3A%2F%2Fx%2Fa%7D", "injection"),
+    ] {
+        let (st, body) = guest.raw(method.clone(), path, None).await;
+        rep.eq(format!("不審なアクセス {method} {path}（{kind}）"), (st, is_index(&body)), (404, false));
+    }
+    // 画面の経路は今までどおり index.html。`.` を含む無いファイルは 404（数えない）。GET 以外は 405
+    for (path, want) in [
+        ("/login", (200, true)),
+        ("/login?next=/p/1", (200, true)),
+        ("/threads?unread=1", (200, true)),
+        ("/admin/users", (200, true)),
+        ("/assets/missing-abc123.js", (404, false)),
+        ("/.well-known/security.txt", (404, false)),
+    ] {
+        let (st, body) = guest.raw(Method::GET, path, None).await;
+        rep.eq(format!("fallback {path}"), (st, is_index(&body)), want);
+    }
+    let (st, _) = guest.raw(Method::POST, "/threads", None).await;
+    rep.eq("fallback POST /threads".into(), st, 405);
+    // API・ページ・静的な経路は変わらない
+    let (st, _) = guest.raw(Method::GET, "/robots.txt", None).await;
+    rep.eq("robots.txt".into(), st, 200);
+
+    // 1秒ごとの確認で DB に書かれる（同じ IP・種類はまとめて1行）
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let (after, samples) = totals().await;
+    let diff = |k: &str| after.get(k).copied().unwrap_or(0) - before.get(k).copied().unwrap_or(0);
+    rep.eq("記録 scan".into(), diff("scan"), 5);
+    rep.eq("記録 traversal".into(), diff("traversal"), 2);
+    rep.eq("記録 injection".into(), diff("injection"), 1);
+    rep.eq(
+        "画面の経路・無いファイルは記録しない".into(),
+        samples.iter().any(|(p, _)| p.contains("missing-abc123") || p.contains("well-known") || p.starts_with("/login?next=/p")),
+        false,
+    );
+    rep.eq("記録の状態コードは 404".into(), samples.iter().all(|(_, s)| *s == 404), true);
+}
+
 async fn check_db_differences(env: &Env, w: &World, rep: &mut Report) {
     let admin = w.c(Role::Admin);
     let enc = |q: &str| url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>();

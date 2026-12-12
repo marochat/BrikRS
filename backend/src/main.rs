@@ -4,7 +4,7 @@ use anyhow::{Context, bail};
 use axum::{
     Router,
     extract::State,
-    routing::get,
+    routing::{any, get},
     extract::DefaultBodyLimit,
     http::{HeaderName, HeaderValue, header},
 };
@@ -40,6 +40,7 @@ mod pagemd;
 mod parent;
 mod public;
 mod scheduled;
+mod security;
 mod seed;
 mod totp;
 
@@ -441,16 +442,21 @@ async fn serve() -> anyhow::Result<()> {
     if index_html.is_some() {
         tracing::info!("static files: {}", static_dir.display());
         // index.html はサイトのタイトルを差し込んで返す（"/" も ServeDir に直接返させない）
+        // ファイルが無ければ security::fallback（不審なパスは 404 にして数える。それ以外は index.html）。
+        // GET・HEAD 以外も fallback に回す（POST /xmlrpc.php なども数えるため。数えないものは 405 のまま）
         app = app.fallback_service(
             ServeDir::new(&static_dir)
                 .append_index_html_on_directories(false)
-                .fallback(get(public::spa_index).with_state(state.clone())),
+                .call_fallback_on_method_not_allowed(true)
+                .fallback(any(security::fallback).with_state(state.clone())),
         );
     } else {
         tracing::warn!(
             "{} に index.html が無いため API のみ提供します（開発時は Vite を使用）",
             static_dir.display()
         );
+        // 不審なパスは数える（応答はどれも 404 か 405）
+        app = app.fallback(security::fallback);
     }
 
     let security_headers = [

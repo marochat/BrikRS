@@ -14,7 +14,7 @@ use sea_orm::{
 
 use crate::{
     api::trash,
-    entity::{access_log, block_snippet, comment, login_attempt, page, page_revision, reaction, session, upload, user},
+    entity::{access_log, block_snippet, comment, login_attempt, page, page_revision, reaction, security_event, session, upload, user},
     error::{AppError, AppResult},
     refs,
 };
@@ -188,7 +188,12 @@ async fn delete_old_logs(db: &DatabaseConnection, days: i64) -> AppResult<u64> {
         .exec(db)
         .await?
         .rows_affected;
-    Ok(a + l)
+    let s = security_event::Entity::delete_many()
+        .filter(security_event::Column::LastAt.lt(before))
+        .exec(db)
+        .await?
+        .rows_affected;
+    Ok(a + l + s)
 }
 
 async fn purge_old_trash(db: &DatabaseConnection, days: i64) -> AppResult<u64> {

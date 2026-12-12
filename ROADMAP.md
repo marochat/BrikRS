@@ -657,6 +657,14 @@
 - 古い記録は `access_logs` と同じく、`LOG_RETENTION_DAYS` の定期的な掃除で消す
 - まとめて書くときに `tracing::warn!` を1行（IP・種類・件数）出す。fail2ban などで読める。1回ごとには出さない（ログが膨らむため）
 
+- **実施**（2026-12-12、9-1 と 9-2 を一緒に）：
+  - `security.rs`：判定（`classify`）・メモリでまとめる表（`Recorder`、上限 5,000、いっぱいなら捨てた数だけ数える）・DB へ書く `flush`（500行ずつ INSERT）・fallback のハンドラー
+  - `main.rs`：`ServeDir` の fallback を `security::fallback` に替え、GET・HEAD 以外も fallback に回す（`POST /xmlrpc.php` も数える。数えないものは 405 のまま）。index.html が無いとき（開発時）も同じハンドラー
+  - `scheduled.rs`：1分ごとの確認で `security::flush`。まとめた行ごとに `tracing::warn!`（ip・kind・hits・status・path）
+  - マイグレーション m20261212：`security_events`（id は両方の DB で動くよう `pk_auto`）。`maintenance.rs` の古いログの掃除（`last_at`）、`dbcopy.rs` の写す表に追加
+  - 単体テスト：種類ごとの判定、画面の経路・OAuth の認可の URL・`/.well-known/` は当たらない、クエリは先頭だけを見る、まとめ方・想定外の状態コードを例に残す・表の上限・制御文字を除く
+  - 結合テスト `check_security_events`：不審なものは 404 で index.html を返さない、画面の経路は 200、`.` を含む無いパスは 404 で記録しない、GET 以外は 405、DB に種類ごとの件数どおりに書かれる
+
 ### 9-3 管理画面
 
 - アクセス解析に「不審なアクセス」の欄：期間内の件数、種類ごとの件数、日ごとの推移、件数の多い IP（ログインの失敗が多い IP と同じなら印を付ける）、よく狙われるパス、最近の一覧

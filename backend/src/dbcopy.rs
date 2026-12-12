@@ -138,9 +138,10 @@ enum Table {
     ApiTokens,
     UserAvatars,
     TimelineReads,
+    SecurityEvents,
 }
 
-const TABLES: [Table; 19] = [
+const TABLES: [Table; 20] = [
     Table::Users,
     Table::OauthClients,
     Table::UserGroups,
@@ -160,6 +161,7 @@ const TABLES: [Table; 19] = [
     Table::ApiTokens,
     Table::UserAvatars,
     Table::TimelineReads,
+    Table::SecurityEvents,
 ];
 
 /// 表ごとに、エンティティの型で何かをする
@@ -185,6 +187,7 @@ macro_rules! each {
             Table::ApiTokens => { type $e = api_token::Entity; $body }
             Table::UserAvatars => { type $e = user_avatar::Entity; $body }
             Table::TimelineReads => { type $e = timeline_read::Entity; $body }
+            Table::SecurityEvents => { type $e = security_event::Entity; $body }
         }
     };
 }

@@ -24,6 +24,7 @@ mod m20261210_000001_oauth_trusted;
 mod m20261210_000002_parent_users;
 mod m20261211_000001_sqlite_baseline;
 mod m20261211_000002_signup;
+mod m20261212_000001_security_events;
 
 /// MariaDB のマイグレーション。
 ///
@@ -59,6 +60,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261210_000001_oauth_trusted::Migration),
             Box::new(m20261210_000002_parent_users::Migration),
             Box::new(m20261211_000002_signup::Migration),
+            Box::new(m20261212_000001_security_events::Migration),
         ]
     }
 }
@@ -73,6 +75,7 @@ impl MigratorTrait for SqliteMigrator {
         vec![
             Box::new(m20261211_000001_sqlite_baseline::Migration),
             Box::new(m20261211_000002_signup::Migration),
+            Box::new(m20261212_000001_security_events::Migration),
         ]
     }
 }

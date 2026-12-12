@@ -9,6 +9,7 @@ pub mod page_group;
 pub mod page_link;
 pub mod page_revision;
 pub mod reaction;
+pub mod security_event;
 pub mod session;
 pub mod site_setting;
 pub mod upload;

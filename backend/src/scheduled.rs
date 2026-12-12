@@ -3,6 +3,7 @@
 //! - 予約中は下書き（is_draft = true）と同じ扱いで、作った人と管理者だけが見られる。公開範囲の判定（access.rs）は変えない
 //! - 予約できるのはタイムラインの直下の投稿だけ。投稿日時（created_at）は公開日時にしておく（タイムラインは投稿日時の順）
 //! - `serve` 中は1分ごとに、公開日時を過ぎた予約の下書きを外す（`PUBLISH_CHECK_INTERVAL_SECS` で変えられる。テスト用）
+//! - 同じ間隔で、メモリにまとめた不審なアクセスを DB に書く（security.rs）
 
 use std::time::Duration as StdDuration;
 
@@ -57,6 +58,8 @@ pub fn spawn(db: DatabaseConnection) {
                 Ok(n) => tracing::info!(count = n, "scheduled: published"),
                 Err(e) => tracing::error!("scheduled: publish failed: {e:?}"),
             }
+            // 不審なアクセスのまとめを書く（ROADMAP 段階9-2。1分ごとの確認に相乗り）
+            crate::security::flush(&db).await;
         }
     });
 }

@@ -18,7 +18,7 @@ use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement, Value};
 
 const DEFAULT_DB_URL: &str = "mysql://root:devroot@127.0.0.1:3307";
 
-const TABLES: [&str; 19] = [
+const TABLES: [&str; 20] = [
     "users",
     "oauth_clients",
     "user_groups",
@@ -38,6 +38,7 @@ const TABLES: [&str; 19] = [
     "api_tokens",
     "user_avatars",
     "timeline_reads",
+    "security_events",
 ];
 
 fn brikrs(work: &Path, url: &str, args: &[&str], stdin: Option<&str>) -> Output {
@@ -94,6 +95,7 @@ async fn fill_source(work: &Path, url: &str) -> i64 {
     exec(&db, "INSERT INTO page_revisions (page_id, title, icon, content, started_at, updated_at) VALUES (1, 'r', '', '[]', ?, ?)", vec![now(), now()]).await;
     exec(&db, "INSERT INTO page_links (from_page_id, to_page_id) VALUES (1, 99999)", vec![]).await;
     exec(&db, "INSERT INTO access_logs (path, visitor_id, session_id, created_at) VALUES ('/p/1', ?, ?, ?)", vec![s(&"0".repeat(36)), s(&"1".repeat(36)), now()]).await;
+    exec(&db, "INSERT INTO security_events (ip, kind, sample_path, status, hits, first_at, last_at) VALUES ('192.0.2.1', 'scan', '/.env', 404, 3, ?, ?)", vec![now(), now()]).await;
     exec(&db, "INSERT INTO login_attempts (username, kind, success, created_at) VALUES ('admin', 'password', ?, ?)", vec![true.into(), now()]).await;
     exec(&db, "INSERT INTO block_snippets (name, content, created_at, updated_at) VALUES ('スニペット', '[]', ?, ?)", vec![now(), now()]).await;
     exec(&db, "INSERT INTO comments (page_id, author_name, body, status, created_at) VALUES (7, 'ゲスト', '本文', 'approved', ?)", vec![now()]).await;
@@ -178,7 +180,7 @@ async fn db_copy_sqlite() {
     let (a, b) = (sqlite_url(&work, "a.db"), sqlite_url(&work, "b.db"));
     let gone = fill_source(&work, &a).await;
     let out = ok(brikrs(&work, &a, &["db", "copy", "--to", &b], None), "db copy");
-    assert!(out.contains("19 の表を写しました"), "{out}");
+    assert!(out.contains("20 の表を写しました"), "{out}");
     assert_eq!(snapshot(&a).await, snapshot(&b).await);
     // 空でない写し先は断る
     let again = brikrs(&work, &a, &["db", "copy", "--to", &b], None);
